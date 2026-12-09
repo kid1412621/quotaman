@@ -19,11 +19,11 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import me.nanova.ai_quota.design.QuotaTheme
 import me.nanova.ai_quota.domain.Provider
 import me.nanova.ai_quota.domain.ThemeMode
-import me.nanova.ai_quota.presentation.MonitorScreen
-import me.nanova.ai_quota.presentation.MonitorViewModel
+import me.nanova.ai_quota.ui.MonitorScreen
+import me.nanova.ai_quota.ui.MonitorViewModel
+import me.nanova.ai_quota.ui.theme.QuotaTheme
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 

@@ -1,4 +1,4 @@
-package me.nanova.ai_quota.presentation
+package me.nanova.ai_quota.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope

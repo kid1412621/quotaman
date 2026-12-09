@@ -1,4 +1,4 @@
-package me.nanova.ai_quota.presentation
+package me.nanova.ai_quota.ui
 
 import androidx.compose.ui.text.TextStyle
 import me.nanova.ai_quota.domain.AccountStatus

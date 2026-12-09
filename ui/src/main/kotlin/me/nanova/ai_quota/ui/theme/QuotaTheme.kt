@@ -1,4 +1,4 @@
-package me.nanova.ai_quota.design
+package me.nanova.ai_quota.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme

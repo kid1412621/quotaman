@@ -1,4 +1,4 @@
-package me.nanova.ai_quota.presentation
+package me.nanova.ai_quota.ui
 
 import android.content.ClipData
 import android.os.Build
@@ -43,8 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.HapticFeedbackConstantsCompat
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.nanova.ai_quota.design.MdSpacing
-import me.nanova.ai_quota.design.R as DesignResources
 import me.nanova.ai_quota.domain.AlertPreferences
 import me.nanova.ai_quota.domain.ConnectionMethod
 import me.nanova.ai_quota.domain.MonitorState
@@ -56,6 +54,7 @@ import me.nanova.ai_quota.domain.QuotaStatus
 import me.nanova.ai_quota.domain.QuotaTextSize
 import me.nanova.ai_quota.domain.QuotaValueMode
 import me.nanova.ai_quota.domain.ThemeMode
+import me.nanova.ai_quota.ui.theme.MdSpacing
 import java.time.Instant
 import kotlinx.coroutines.launch
 
@@ -309,7 +308,7 @@ internal fun WidgetSettings(
                 if (pinWidget != null) {
                     Button(shapes = ButtonDefaults.shapes(), onClick = pinWidget) { Text("Add to home screen") }
                 } else {
-                    Text("Add ${stringResource(DesignResources.string.app_name)} from your launcher’s widget picker.")
+                    Text("Add ${stringResource(R.string.app_name)} from your launcher’s widget picker.")
                 }
                 OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { reorder = true }) { Text("Reorder widget providers") }
             }
@@ -475,7 +474,7 @@ internal fun PreferencesScreen(state: MonitorState, model: MonitorViewModel, app
             SettingsCard {
                 Text("About", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "${stringResource(DesignResources.string.app_name)} · v$appVersion",
+                    "${stringResource(R.string.app_name)} · v$appVersion",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

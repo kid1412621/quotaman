@@ -53,18 +53,18 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import me.nanova.ai_quota.design.R as DesignResources
 import me.nanova.ai_quota.domain.AccountStatus
 import me.nanova.ai_quota.domain.MonitorState
 import me.nanova.ai_quota.domain.Provider
 import me.nanova.ai_quota.domain.QuotaStatus
-import me.nanova.ai_quota.presentation.accentRes
-import me.nanova.ai_quota.presentation.displayLabel
-import me.nanova.ai_quota.presentation.displayedFraction
-import me.nanova.ai_quota.presentation.iconRes
-import me.nanova.ai_quota.presentation.statusText
-import me.nanova.ai_quota.presentation.updatedText
-import me.nanova.ai_quota.presentation.widgetSummary
+import me.nanova.ai_quota.ui.accentRes
+import me.nanova.ai_quota.ui.displayLabel
+import me.nanova.ai_quota.ui.displayedFraction
+import me.nanova.ai_quota.ui.iconRes
+import me.nanova.ai_quota.ui.statusText
+import me.nanova.ai_quota.ui.updatedText
+import me.nanova.ai_quota.ui.widgetSummary
+import me.nanova.ai_quota.ui.R as UiResources
 import java.time.Instant
 import kotlinx.coroutines.delay
 
@@ -232,7 +232,7 @@ private fun WidgetRefreshButton(refreshing: Boolean) {
                 CircularProgressIndicator(modifier = GlanceModifier.size(18.dp), color = colors.onPrimaryContainer)
             } else {
                 Image(
-                    provider = ImageProvider(DesignResources.drawable.ic_refresh),
+                    provider = ImageProvider(UiResources.drawable.ic_refresh),
                     contentDescription = "Refresh quotas",
                     modifier = GlanceModifier.size(22.dp),
                     colorFilter = ColorFilter.tint(colors.onPrimaryContainer),

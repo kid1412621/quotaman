@@ -14,7 +14,7 @@ The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The app runs on
 
 ## Architecture
 
-`domain` owns the quota model, repository contract, and refresh use case. `data` owns provider adapters, demo fixtures, and local storage. `presentation` depends on the domain and uses `design-system` for Material 3 Expressive theming. `app` wires the modules and owns Glance, WorkManager, and Android notifications.
+`domain` owns the quota model, repository contract, and refresh use case. `data` owns provider adapters, demo fixtures, and local storage. `ui` owns the Compose screens, ViewModel, shared UI resources, and Material 3 Expressive theme. `app` wires the modules and owns Glance, WorkManager, and Android notifications.
 
 Choose **Connect** in Accounts to see the available sign-in methods. For an existing account, **Manage connection** shows its method and last successful refresh and lets you reauthenticate, switch methods when alternatives are available, or disconnect. A replacement must return quota data before it takes over.
 

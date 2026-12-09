@@ -1,4 +1,4 @@
-package me.nanova.ai_quota.presentation
+package me.nanova.ai_quota.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column

@@ -1,4 +1,4 @@
-package me.nanova.ai_quota.presentation
+package me.nanova.ai_quota.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -43,8 +43,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.nanova.ai_quota.design.MdSpacing
-import me.nanova.ai_quota.design.R as DesignResources
 import me.nanova.ai_quota.domain.AccountStatus
 import me.nanova.ai_quota.domain.Allowance
 import me.nanova.ai_quota.domain.AppSettings
@@ -54,6 +52,7 @@ import me.nanova.ai_quota.domain.QuotaDateFormat
 import me.nanova.ai_quota.domain.QuotaStatus
 import me.nanova.ai_quota.domain.Reading
 import me.nanova.ai_quota.domain.UsageKind
+import me.nanova.ai_quota.ui.theme.MdSpacing
 import java.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -144,7 +143,7 @@ fun MonitorScreen(
                         scrollBehavior = scrollBehavior,
                         title = {
                             Text(
-                                selectedProvider?.label ?: stringResource(DesignResources.string.app_name),
+                                selectedProvider?.label ?: stringResource(R.string.app_name),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -606,7 +605,7 @@ internal fun StatusTag(
 
 @Composable
 private fun QuotaSymbol() {
-    Icon(painterResource(DesignResources.drawable.ic_quota_symbol), contentDescription = null)
+    Icon(painterResource(R.drawable.ic_quota_symbol), contentDescription = null)
 }
 
 

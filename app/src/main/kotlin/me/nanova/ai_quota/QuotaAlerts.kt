@@ -12,15 +12,15 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import me.nanova.ai_quota.design.R as DesignResources
 import me.nanova.ai_quota.domain.AccountStatus
 import me.nanova.ai_quota.domain.Allowance
 import me.nanova.ai_quota.domain.Provider
 import me.nanova.ai_quota.domain.QuotaRepository
 import me.nanova.ai_quota.domain.QuotaStatus
 import me.nanova.ai_quota.domain.UsageKind
-import me.nanova.ai_quota.presentation.displayLabel
-import me.nanova.ai_quota.presentation.valueText
+import me.nanova.ai_quota.ui.displayLabel
+import me.nanova.ai_quota.ui.valueText
+import me.nanova.ai_quota.ui.R as UiResources
 import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -154,7 +154,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
             context, provider.ordinal, link, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(DesignResources.drawable.ic_quota_symbol)
+            .setSmallIcon(UiResources.drawable.ic_quota_symbol)
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(Notification.BigTextStyle().bigText(message))

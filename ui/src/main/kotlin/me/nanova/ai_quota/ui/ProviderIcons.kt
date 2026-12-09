@@ -1,4 +1,4 @@
-package me.nanova.ai_quota.presentation
+package me.nanova.ai_quota.ui
 
 import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes

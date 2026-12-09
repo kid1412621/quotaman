@@ -20,4 +20,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "AI Quota Monitor"
-include(":app", ":domain", ":data", ":presentation", ":design-system")
+include(":app", ":domain", ":data", ":ui")
