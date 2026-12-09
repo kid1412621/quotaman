@@ -9,6 +9,7 @@ import me.nanova.ai_quota.domain.BrowserApproval
 import me.nanova.ai_quota.domain.BrowserConnectResult
 import me.nanova.ai_quota.domain.ConnectionMethod
 import me.nanova.ai_quota.domain.MonitorState
+import me.nanova.ai_quota.domain.ProgressBarStyle
 import me.nanova.ai_quota.domain.Provider
 import me.nanova.ai_quota.domain.ProviderOrderTarget
 import me.nanova.ai_quota.domain.QuotaRepository
@@ -16,6 +17,7 @@ import me.nanova.ai_quota.domain.QuotaDateFormat
 import me.nanova.ai_quota.domain.QuotaTextSize
 import me.nanova.ai_quota.domain.QuotaValueMode
 import me.nanova.ai_quota.domain.ThemeMode
+import me.nanova.ai_quota.domain.WidgetStyle
 import me.nanova.ai_quota.domain.moveProvider
 import me.nanova.ai_quota.domain.parseProviderOrder
 import java.time.Clock
@@ -80,6 +82,15 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
                 quotaValueMode = QuotaValueMode.entries.firstOrNull {
                     it.name == preferences.getString("quota_value_mode", null)
                 } ?: QuotaValueMode.REMAINING,
+                appProgressStyle = ProgressBarStyle.entries.firstOrNull {
+                    it.name == preferences.getString("app_progress_style", null)
+                } ?: ProgressBarStyle.CURLY,
+                widgetProgressStyle = ProgressBarStyle.entries.firstOrNull {
+                    it.name == preferences.getString("widget_progress_style", null)
+                } ?: ProgressBarStyle.CURLY,
+                widgetStyle = WidgetStyle.entries.firstOrNull {
+                    it.name == preferences.getString("widget_style", null)
+                } ?: WidgetStyle.STANDARD,
             ),
         )
     )
@@ -276,6 +287,9 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
             .putString("quota_text_size", settings.quotaTextSize.name)
             .putString("quota_date_format", settings.quotaDateFormat.name)
             .putString("quota_value_mode", settings.quotaValueMode.name)
+            .putString("app_progress_style", settings.appProgressStyle.name)
+            .putString("widget_progress_style", settings.widgetProgressStyle.name)
+            .putString("widget_style", settings.widgetStyle.name)
             .apply()
         mutableState.update { it.copy(settings = settings) }
     }

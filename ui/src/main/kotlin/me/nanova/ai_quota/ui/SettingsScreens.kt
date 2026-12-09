@@ -29,6 +29,8 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -39,6 +41,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.HapticFeedbackConstantsCompat
 import androidx.core.view.ViewCompat
@@ -46,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.nanova.ai_quota.domain.AlertPreferences
 import me.nanova.ai_quota.domain.ConnectionMethod
 import me.nanova.ai_quota.domain.MonitorState
+import me.nanova.ai_quota.domain.ProgressBarStyle
 import me.nanova.ai_quota.domain.Provider
 import me.nanova.ai_quota.domain.ProviderAccess
 import me.nanova.ai_quota.domain.ProviderOrderTarget
@@ -54,6 +59,7 @@ import me.nanova.ai_quota.domain.QuotaStatus
 import me.nanova.ai_quota.domain.QuotaTextSize
 import me.nanova.ai_quota.domain.QuotaValueMode
 import me.nanova.ai_quota.domain.ThemeMode
+import me.nanova.ai_quota.domain.WidgetStyle
 import me.nanova.ai_quota.ui.theme.MdSpacing
 import java.time.Instant
 import kotlinx.coroutines.launch
@@ -315,55 +321,114 @@ internal fun WidgetSettings(
         }
         item {
             SettingsCard {
-                Text(if (state.demo) "Demo preview" else "Widget preview", style = MaterialTheme.typography.titleLarge)
+                Text("Widget appearance", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Widget style",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ConnectedChoices(WidgetStyle.entries, settings.widgetStyle, WidgetStyle::label) { style ->
+                    model.updateSettings { it.copy(widgetStyle = style) }
+                }
+                if (settings.widgetStyle == WidgetStyle.STANDARD) {
+                    Spacer(Modifier.height(MdSpacing.xxs))
+                    Text(
+                        "Widget progress bar",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ConnectedChoices(ProgressBarStyle.entries, settings.widgetProgressStyle, ProgressBarStyle::label) { style ->
+                        model.updateSettings { it.copy(widgetProgressStyle = style) }
+                    }
+                }
+            }
+        }
+        item {
+            SettingsCard {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(if (state.demo) "Demo preview" else "Widget preview", style = MaterialTheme.typography.titleLarge)
+                    if (settings.widgetStyle == WidgetStyle.BATTERY && state.widgetOrder.any { it in state.widgetProviders }) {
+                        QuotaRefreshButton(refreshing) { model.refresh(force = true) }
+                    }
+                }
                 val selected = state.widgetOrder.filter { it in state.widgetProviders }.mapNotNull { provider ->
                     state.reading(provider)?.let { provider to it }
                 }
                 if (selected.isEmpty()) Text("No readings to show")
-                selected.forEachIndexed { index, (provider, reading) ->
-                    val allowances = state.previews(provider, widget = true)
-                    val colors = MaterialTheme.colorScheme
-                    Surface(
-                        color = colors.surface,
-                        shape = MaterialTheme.shapes.large,
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                else if (settings.widgetStyle == WidgetStyle.BATTERY) {
+                    BatteryWidgetPreview(selected, state, now)
+                } else {
+                    selected.forEachIndexed { index, (provider, reading) ->
+                        val allowances = state.previews(provider, widget = true)
+                        val colors = MaterialTheme.colorScheme
+                        Surface(
+                            color = colors.surface,
+                            shape = MaterialTheme.shapes.large,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            Column(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                ProviderMark(provider)
-                                ProviderName(provider, Modifier.weight(1f))
-                                reading.subscriptionPlan?.let { SubscriptionPlanBadge(it) }
-                                if (index == 0) {
-                                    QuotaRefreshButton(refreshing) { model.refresh(force = true) }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    ProviderMark(provider)
+                                    ProviderName(provider, Modifier.weight(1f))
+                                    reading.subscriptionPlan?.let { SubscriptionPlanBadge(it) }
+                                    if (index == 0) {
+                                        QuotaRefreshButton(refreshing) { model.refresh(force = true) }
+                                    }
                                 }
+                                allowances.forEach { allowance ->
+                                    val usageColor = when (allowance.quotaStatus(state.settings.lowQuotaThresholdPercent)) {
+                                        QuotaStatus.LOW, QuotaStatus.EXHAUSTED -> colors.error
+                                        else -> colors.primary
+                                    }
+                                    val fraction = allowance.displayedFraction(settings.quotaValueMode)?.toFloat()
+                                    if (settings.widgetProgressStyle == ProgressBarStyle.CIRCLE && fraction != null) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            QuotaCircularProgress(
+                                                progress = fraction,
+                                                color = usageColor,
+                                                trackColor = colors.surfaceVariant,
+                                                size = 44.dp * settings.quotaTextSize.scale.coerceAtMost(1.25f),
+                                                strokeWidth = 4.dp,
+                                                labelStyle = MaterialTheme.typography.labelSmall.scaleQuotaText(settings),
+                                            )
+                                            Column(Modifier.weight(1f)) {
+                                                Text(allowance.displayLabel(), style = MaterialTheme.typography.titleSmall.scaleQuotaText(settings))
+                                                Text(allowance.widgetSummary(now, settings), style = MaterialTheme.typography.bodySmall.scaleQuotaText(settings))
+                                            }
+                                        }
+                                    } else {
+                                        Text(allowance.displayLabel(), style = MaterialTheme.typography.titleSmall.scaleQuotaText(settings))
+                                        fraction?.let {
+                                            QuotaLinearProgress(
+                                                progress = it,
+                                                style = settings.widgetProgressStyle,
+                                                color = usageColor,
+                                                trackColor = colors.surfaceVariant,
+                                                height = 12.dp * settings.quotaTextSize.scale,
+                                            )
+                                        }
+                                        Text(allowance.widgetSummary(now, settings), style = MaterialTheme.typography.bodySmall.scaleQuotaText(settings))
+                                    }
+                                }
+                                Text(
+                                    reading.updatedText(now, state.settings.refreshIntervalMinutes),
+                                    color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
                             }
-                            allowances.forEach { allowance ->
-                                val usageColor = when (allowance.quotaStatus(state.settings.lowQuotaThresholdPercent)) {
-                                    QuotaStatus.LOW, QuotaStatus.EXHAUSTED -> colors.error
-                                    else -> colors.primary
-                                }
-                                Text(allowance.displayLabel(), style = MaterialTheme.typography.titleSmall.scaleQuotaText(settings))
-                                allowance.displayedFraction(settings.quotaValueMode)?.let {
-                                    LinearWavyProgressIndicator(
-                                        progress = { it.toFloat() },
-                                        modifier = Modifier.fillMaxWidth().height(12.dp * settings.quotaTextSize.scale),
-                                        color = usageColor,
-                                        trackColor = colors.surfaceVariant,
-                                        waveSpeed = 0.dp,
-                                    )
-                                }
-                                Text(allowance.widgetSummary(now, settings), style = MaterialTheme.typography.bodySmall.scaleQuotaText(settings))
-                            }
-                            Text(
-                                reading.updatedText(now, state.settings.refreshIntervalMinutes),
-                                color = colors.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
                         }
                     }
                 }
@@ -425,6 +490,9 @@ internal fun PreferencesScreen(state: MonitorState, model: MonitorViewModel, app
             SettingsCard {
                 Text("Quota display", style = MaterialTheme.typography.titleLarge)
                 Text("Applies to the app and home screen widget.", style = MaterialTheme.typography.bodyMedium)
+                DisplayChoice("App progress bar", settings.appProgressStyle, ProgressBarStyle.entries, ProgressBarStyle::label) { style ->
+                    model.updateSettings { it.copy(appProgressStyle = style) }
+                }
                 DisplayChoice("Text size", settings.quotaTextSize, QuotaTextSize.entries, QuotaTextSize::label) { size ->
                     model.updateSettings { it.copy(quotaTextSize = size) }
                 }
@@ -730,4 +798,89 @@ private fun Toggle(
         trailingContent = { Switch(checked, onCheckedChange = null, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) { Text(label) }
+}
+
+@Composable
+private fun BatteryWidgetPreview(
+    selected: List<Pair<Provider, me.nanova.ai_quota.domain.Reading>>,
+    state: MonitorState,
+    now: Instant,
+) {
+    val settings = state.settings
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        selected.chunked(2).forEach { rowItems ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowItems.forEach { (provider, _) ->
+                    val allowance = state.previews(provider, widget = true).firstOrNull()
+                    val fraction = allowance?.displayedFraction(settings.quotaValueMode)?.toFloat()
+                    val status = allowance?.quotaStatus(settings.lowQuotaThresholdPercent)
+                    val accent = colorResource(provider.accentRes)
+                    val ringColor = when (status) {
+                        QuotaStatus.LOW, QuotaStatus.EXHAUSTED -> colors.error
+                        else -> accent
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        color = colors.surface,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            QuotaCircularProgress(
+                                progress = fraction ?: 0f,
+                                color = ringColor,
+                                trackColor = colors.surfaceVariant,
+                                size = 54.dp,
+                                strokeWidth = 5.dp,
+                                showPercent = false,
+                                centerContent = {
+                                    Icon(
+                                        painter = painterResource(provider.iconRes),
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                },
+                            )
+                            Text(
+                                allowance?.valueText(settings.quotaValueMode) ?: "—",
+                                style = MaterialTheme.typography.titleMedium.scaleQuotaText(settings)
+                                    .copy(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                provider.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            allowance?.let {
+                                Text(
+                                    it.resetText(now, settings.quotaDateFormat),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (rowItems.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
 }

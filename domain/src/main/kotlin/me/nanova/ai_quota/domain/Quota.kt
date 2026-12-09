@@ -158,6 +158,14 @@ enum class QuotaValueMode(val label: String) {
     REMAINING("Remaining"), USED("Used"),
 }
 
+enum class ProgressBarStyle(val label: String) {
+    STRAIGHT("Straight"), CURLY("Curly"), CIRCLE("Circle"),
+}
+
+enum class WidgetStyle(val label: String) {
+    STANDARD("Standard"), BATTERY("Battery"),
+}
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
@@ -166,6 +174,9 @@ data class AppSettings(
     val quotaTextSize: QuotaTextSize = QuotaTextSize.DEFAULT,
     val quotaDateFormat: QuotaDateFormat = QuotaDateFormat.LOCALIZED,
     val quotaValueMode: QuotaValueMode = QuotaValueMode.REMAINING,
+    val appProgressStyle: ProgressBarStyle = ProgressBarStyle.CURLY,
+    val widgetProgressStyle: ProgressBarStyle = ProgressBarStyle.CURLY,
+    val widgetStyle: WidgetStyle = WidgetStyle.STANDARD,
 )
 
 data class MonitorState(

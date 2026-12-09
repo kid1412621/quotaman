@@ -112,4 +112,11 @@ class ReadingTest {
         assertTrue(reading.isRefreshOverdue(now.plusSeconds(900), intervalMinutes = 15))
         assertEquals(listOf(allowance), reading.lowQuotaAlertAllowances(now, intervalMinutes = 30, lowThresholdPercent = 30))
     }
+
+    @Test fun appSettingsDefaultToExpressiveCurlyAndStandardWidget() {
+        val defaults = AppSettings()
+        assertEquals(ProgressBarStyle.CURLY, defaults.appProgressStyle)
+        assertEquals(ProgressBarStyle.CURLY, defaults.widgetProgressStyle)
+        assertEquals(WidgetStyle.STANDARD, defaults.widgetStyle)
+    }
 }

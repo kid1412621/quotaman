@@ -47,7 +47,7 @@ fun Allowance.displayLabel(): String {
     }
 }
 
-internal fun Allowance.resetText(now: Instant, format: QuotaDateFormat): String = resetsAt?.let { reset ->
+fun Allowance.resetText(now: Instant, format: QuotaDateFormat): String = resetsAt?.let { reset ->
     if (format == QuotaDateFormat.RELATIVE) {
         val duration = Duration.between(now, reset).abs()
         val time = when {

@@ -38,5 +38,6 @@ class QuotaApplication : Application() {
     suspend fun publish() {
         alerts.update()
         QuotaWidget().updateAllWidgets(this)
+        QuotaBatteryWidget().updateAllWidgets(this)
     }
 }

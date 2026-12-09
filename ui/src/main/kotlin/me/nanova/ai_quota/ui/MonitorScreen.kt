@@ -47,6 +47,7 @@ import me.nanova.ai_quota.domain.AccountStatus
 import me.nanova.ai_quota.domain.Allowance
 import me.nanova.ai_quota.domain.AppSettings
 import me.nanova.ai_quota.domain.MonitorState
+import me.nanova.ai_quota.domain.ProgressBarStyle
 import me.nanova.ai_quota.domain.Provider
 import me.nanova.ai_quota.domain.QuotaDateFormat
 import me.nanova.ai_quota.domain.QuotaStatus
@@ -436,12 +437,31 @@ private fun AllowanceSummary(
     val valueLabel = allowance.valueLabel(mode)
     val status = allowance.quotaStatus(settings.lowQuotaThresholdPercent)
     val isCritical = status in setOf(QuotaStatus.LOW, QuotaStatus.EXHAUSTED)
+    val progressColor = if (isCritical) colors.error else colors.primary
+    val trackColor = colors.surfaceContainerHighest
+    val animatedFraction = allowance.displayedFraction(mode)?.let { fraction ->
+        animateFloatAsState(
+            targetValue = fraction.toFloat(),
+            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+            label = "Quota progress",
+        ).value
+    }
     Column(verticalArrangement = Arrangement.spacedBy(MdSpacing.xs)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (settings.appProgressStyle == ProgressBarStyle.CIRCLE && animatedFraction != null) {
+                QuotaCircularProgress(
+                    progress = animatedFraction,
+                    color = progressColor,
+                    trackColor = trackColor,
+                    size = (if (highlight) 68.dp else 54.dp) * settings.quotaTextSize.scale.coerceAtMost(1.25f),
+                    strokeWidth = if (highlight) 6.dp else 5.dp,
+                    labelStyle = (if (highlight) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium).scaleQuotaText(settings),
+                )
+            }
             Column(Modifier.weight(1f)) {
                 Text(allowance.displayLabel(), style = MaterialTheme.typography.bodyMedium.scaleQuotaText(settings))
                 val baseNumberStyle = if (highlight) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium
@@ -461,18 +481,13 @@ private fun AllowanceSummary(
                 QuotaStatus.UNKNOWN -> Unit
             }
         }
-        allowance.displayedFraction(mode)?.let { fraction ->
-            val animated by animateFloatAsState(
-                targetValue = fraction.toFloat(),
-                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                label = "Quota progress",
-            )
-            LinearWavyProgressIndicator(
-                progress = { animated },
-                modifier = Modifier.fillMaxWidth().height((if (highlight) 16.dp else 12.dp) * settings.quotaTextSize.scale),
-                color = if (isCritical) colors.error else colors.primary,
-                trackColor = colors.surfaceContainerHighest,
-                waveSpeed = 0.dp,
+        if (settings.appProgressStyle != ProgressBarStyle.CIRCLE && animatedFraction != null) {
+            QuotaLinearProgress(
+                progress = animatedFraction,
+                style = settings.appProgressStyle,
+                color = progressColor,
+                trackColor = trackColor,
+                height = (if (highlight) 16.dp else 12.dp) * settings.quotaTextSize.scale,
             )
         }
         if (valueLabel == "used" && allowance.left == null && allowance.fractionLeft == null) {
