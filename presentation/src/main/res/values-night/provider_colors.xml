@@ -1,0 +1,7 @@
+<resources>
+    <color name="provider_codex_accent">#B1A7FF</color>
+    <color name="provider_claude_accent">#F2A38A</color>
+    <color name="provider_antigravity_accent">#8EB4FF</color>
+    <color name="provider_copilot_accent">#F0F6FC</color>
+    <color name="provider_grok_build_accent">#ECECF0</color>
+</resources>

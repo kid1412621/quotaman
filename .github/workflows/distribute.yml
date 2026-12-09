@@ -1,0 +1,86 @@
+name: Distribute Pre-Release to Firebase App Distribution
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-distribute:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools platforms;android-37.1 build-tools;36.0.0
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Run domain unit tests
+        run: ./gradlew :domain:test
+
+      - name: Install Firebase CLI
+        run: |
+          cli="$RUNNER_TEMP/firebase"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+            https://github.com/firebase/firebase-tools/releases/download/v15.38.1/firebase-tools-linux \
+            --output "$cli"
+          printf '%s  %s\n' '46852e021161ae0207cd880c08b21cb312747522643b14fee4126b5810803428' "$cli" |
+            sha256sum --check
+          chmod 700 "$cli"
+
+      - name: Build and verify signed release APK
+        env:
+          ORG_GRADLE_PROJECT_GITHUB_APP_CLIENT_ID: ${{ vars.COPILOT_APP_CLIENT_ID }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          : "${KEYSTORE_BASE64:?Missing release keystore}"
+          : "${SIGNING_STORE_PASSWORD:?Missing release keystore password}"
+          : "${SIGNING_KEY_ALIAS:?Missing release key alias}"
+          : "${SIGNING_KEY_PASSWORD:?Missing release key password}"
+
+          umask 077
+          SIGNING_STORE_FILE="$(mktemp "$RUNNER_TEMP/release.XXXXXX.jks")"
+          export SIGNING_STORE_FILE
+          trap 'rm -f "$SIGNING_STORE_FILE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$SIGNING_STORE_FILE"
+          unset KEYSTORE_BASE64
+          ./gradlew --no-daemon :app:assembleRelease
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload release APK to Firebase App Distribution
+        env:
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_TESTER_GROUPS: ${{ vars.FIREBASE_TESTER_GROUPS || 'testers' }}
+        run: |
+          : "${FIREBASE_APP_ID:?Missing Firebase app ID}"
+          : "${FIREBASE_SERVICE_ACCOUNT_JSON:?Missing Firebase service account}"
+          umask 077
+          GOOGLE_APPLICATION_CREDENTIALS="$(mktemp "$RUNNER_TEMP/firebase.XXXXXX.json")"
+          export GOOGLE_APPLICATION_CREDENTIALS
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          unset FIREBASE_SERVICE_ACCOUNT_JSON
+          "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
+            --app "$FIREBASE_APP_ID" \
+            --groups "$FIREBASE_TESTER_GROUPS" \
+            --release-notes "Commit: $GITHUB_SHA" \
+            --non-interactive

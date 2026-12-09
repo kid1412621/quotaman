@@ -1,0 +1,152 @@
+package me.nanova.ai_quota.presentation
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import me.nanova.ai_quota.domain.AccountStatus
+import me.nanova.ai_quota.domain.AlertPreferences
+import me.nanova.ai_quota.domain.AppSettings
+import me.nanova.ai_quota.domain.BrowserApproval
+import me.nanova.ai_quota.domain.BrowserConnectResult
+import me.nanova.ai_quota.domain.Provider
+import me.nanova.ai_quota.domain.ProviderOrderTarget
+import me.nanova.ai_quota.domain.QuotaRepository
+import me.nanova.ai_quota.domain.RefreshQuotas
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class MonitorViewModel(
+    private val repository: QuotaRepository,
+    private val refreshQuotas: RefreshQuotas,
+    private val onDataChanged: suspend () -> Unit,
+    private val onDisconnected: suspend (Provider) -> Unit,
+    private val onRefreshIntervalChanged: (Int) -> Unit = {},
+) : ViewModel() {
+    val state = repository.state
+    val access = repository.access
+    private val mutableRefreshing = MutableStateFlow(false)
+    val refreshing = mutableRefreshing.asStateFlow()
+    private val mutableConnecting = MutableStateFlow(false)
+    val connecting = mutableConnecting.asStateFlow()
+    private val mutableConnectionError = MutableStateFlow<String?>(null)
+    val connectionError = mutableConnectionError.asStateFlow()
+    private val mutableApproval = MutableStateFlow<BrowserApproval?>(null)
+    val browserApproval = mutableApproval.asStateFlow()
+    private val mutableConnectedProvider = MutableStateFlow<Provider?>(null)
+    val connectedProvider = mutableConnectedProvider.asStateFlow()
+    private var connectionJob: Job? = null
+    private val mutableMessage = MutableStateFlow<String?>(null)
+    val message = mutableMessage.asStateFlow()
+
+    fun refresh(force: Boolean = false) {
+        if (!mutableRefreshing.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                refreshQuotas(force)
+                onDataChanged()
+            } finally {
+                mutableRefreshing.value = false
+            }
+        }
+    }
+
+    fun setDemo(enabled: Boolean) = change { repository.setDemo(enabled) }
+
+    fun connect(provider: Provider, credential: String) = connectUsing(provider) {
+        BrowserConnectResult.Completed(repository.connect(provider, credential))
+    }
+
+    fun connectWithDeviceCode(provider: Provider) = connectUsing(provider) {
+        repository.connectWithDeviceCode(provider) { mutableApproval.value = it }
+    }
+
+    private fun connectUsing(provider: Provider, authorize: suspend () -> BrowserConnectResult) {
+        if (!mutableConnecting.compareAndSet(false, true)) return
+        clearConnectionFeedback()
+        connectionJob = viewModelScope.launch {
+            try {
+                val result = authorize()
+                if (result == BrowserConnectResult.Completed(AccountStatus.CONNECTED)) {
+                    repository.setDemo(false)
+                    mutableConnectedProvider.value = provider
+                    onDataChanged()
+                } else {
+                    mutableConnectionError.value = when (result) {
+                        BrowserConnectResult.Failure.DECLINED -> "Sign-in was declined. Try again when you’re ready."
+                        BrowserConnectResult.Failure.EXPIRED -> "The approval code expired. Get a new code to try again."
+                        BrowserConnectResult.Failure.UNAVAILABLE -> "Device-code sign-in is unavailable. Check the provider’s sign-in settings and try again."
+                        BrowserConnectResult.Failure.NETWORK -> "Could not reach the provider. Check your connection and try again."
+                        is BrowserConnectResult.Completed -> when (result.status) {
+                            AccountStatus.SIGN_IN_EXPIRED -> "${provider.label} did not accept the credential."
+                            AccountStatus.METRICS_UNAVAILABLE ->
+                                "${provider.label} returned no usage metrics. Check your account and the granted permissions."
+                            else -> "Could not connect. Try again."
+                        }
+                    }
+                }
+            } finally {
+                mutableApproval.value = null
+                mutableConnecting.value = false
+            }
+        }
+    }
+
+    fun disconnect(provider: Provider) = change {
+        repository.disconnect(provider)
+        onDisconnected(provider)
+    }
+
+    fun setWidgetProvider(provider: Provider, visible: Boolean) = change {
+        repository.setWidgetProvider(provider, visible)
+    }
+
+    fun setPreviewWindows(provider: Provider, widget: Boolean, windowIds: Set<String>) = change {
+        repository.setPreviewWindows(provider, widget, windowIds)
+    }
+
+    fun moveProvider(target: ProviderOrderTarget, provider: Provider, earlier: Boolean) = change {
+        repository.moveProvider(target, provider, earlier)
+    }
+
+    fun setProviderOrder(target: ProviderOrderTarget, order: List<Provider>) = change {
+        repository.setProviderOrder(target, order)
+    }
+
+    fun setAlerts(provider: Provider, alerts: AlertPreferences) = change {
+        repository.setAlerts(provider, alerts)
+    }
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) = change {
+        val previous = state.value.settings
+        val settings = transform(previous)
+        repository.updateSettings(settings)
+        if (settings.refreshIntervalMinutes != previous.refreshIntervalMinutes) {
+            onRefreshIntervalChanged(settings.refreshIntervalMinutes)
+        }
+    }
+
+    fun clearMessage() { mutableMessage.value = null }
+
+    fun clearConnectionFeedback() {
+        mutableConnectionError.value = null
+        mutableConnectedProvider.value = null
+    }
+
+    fun cancelConnection() {
+        connectionJob?.cancel()
+        clearConnectionFeedback()
+    }
+
+    private fun change(action: suspend () -> Unit) = viewModelScope.launch {
+        try {
+            action()
+            onDataChanged()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            mutableMessage.value = "Could not save the change. Try again."
+        }
+    }
+}

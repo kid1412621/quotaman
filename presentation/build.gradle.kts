@@ -1,0 +1,23 @@
+plugins {
+    id("com.android.library")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "me.nanova.ai_quota.presentation"
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+    defaultConfig { minSdk = 26 }
+    buildFeatures { compose = true }
+}
+
+dependencies {
+    api(project(":domain"))
+    api(project(":design-system"))
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.savedstate:savedstate-compose:1.5.0")
+    implementation("androidx.core:core-ktx:1.19.1")
+}
