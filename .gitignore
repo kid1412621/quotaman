@@ -18,3 +18,4 @@ captures/
 *.jwk
 .env
 .env.*
+google-services.json

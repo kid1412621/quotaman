@@ -66,6 +66,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
 
       - name: Upload release APK to Firebase App Distribution
+        shell: bash
         env:
           FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
@@ -79,6 +80,23 @@ jobs:
           trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
           unset FIREBASE_SERVICE_ACCOUNT_JSON
+
+          if ! jq --exit-status --slurp '
+            length == 1 and (.[0] | type == "object" and .type == "service_account"
+              and (.client_email | strings | length > 0)
+              and (.private_key | strings | length > 0))
+          ' "$GOOGLE_APPLICATION_CREDENTIALS" > /dev/null 2>&1; then
+            echo '::error::FIREBASE_SERVICE_ACCOUNT_JSON must contain the raw JSON from a Google Cloud service account key file.'
+            exit 1
+          fi
+
+          if ! gcloud auth application-default print-access-token --quiet \
+            --scopes=https://www.googleapis.com/auth/cloud-platform > /dev/null; then
+            echo '::error::Google Cloud could not authenticate the Firebase service account. Check that the account is enabled and the key is active.'
+            exit 1
+          fi
+          echo 'Google Cloud authenticated the Firebase service account.'
+
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
