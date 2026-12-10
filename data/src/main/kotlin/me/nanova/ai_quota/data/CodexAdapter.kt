@@ -10,11 +10,9 @@ import me.nanova.ai_quota.domain.ConnectionOption
 import me.nanova.ai_quota.domain.ProviderAccess
 import me.nanova.ai_quota.domain.Reading
 import java.io.IOException
-import java.net.URL
 import java.net.URLEncoder
 import java.time.Clock
 import java.time.Instant
-import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -205,13 +203,9 @@ private fun windows(bucket: JSONObject, id: String, group: String?): List<Allowa
         )
     }
 
-private class Response(val status: Int, private val body: String) {
-    val json: JSONObject get() = JSONObject(body)
-
-    fun rejection(): DeviceAuthorization.Rejected = DeviceAuthorization.Rejected(
-        if (status == 429 || status >= 500) Failure.NETWORK else Failure.UNAVAILABLE
-    )
-}
+private fun Response.rejection(): DeviceAuthorization.Rejected = DeviceAuthorization.Rejected(
+    if (status == 429 || status >= 500) Failure.NETWORK else Failure.UNAVAILABLE
+)
 
 private fun request(
     url: String,
@@ -219,38 +213,11 @@ private fun request(
     type: String? = null,
     credential: StoredCredential? = null,
 ): Response {
-    val connection = URL(url).openConnection() as HttpsURLConnection
-    return try {
-        connection.instanceFollowRedirects = false
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 8_000
-        connection.setRequestProperty("Accept", "application/json")
+    val headers = buildMap {
         if (credential != null) {
-            connection.setRequestProperty("Authorization", "Bearer ${credential.accessToken}")
-            credential.accountId?.let { connection.setRequestProperty("ChatGPT-Account-ID", it) }
+            put("Authorization", "Bearer ${credential.accessToken}")
+            credential.accountId?.let { put("ChatGPT-Account-ID", it) }
         }
-        if (payload != null) {
-            connection.requestMethod = "POST"
-            connection.setRequestProperty("Content-Type", type)
-            val bytes = payload.toByteArray(Charsets.UTF_8)
-            connection.doOutput = true
-            connection.setFixedLengthStreamingMode(bytes.size)
-            connection.outputStream.use { it.write(bytes) }
-        }
-        val status = connection.responseCode
-        val body = if (status in 200..299) connection.inputStream.bufferedReader().use { reader ->
-            val body = StringBuilder()
-            val buffer = CharArray(4096)
-            while (true) {
-                val count = reader.read(buffer)
-                if (count < 0) break
-                if (body.length + count > 256 * 1024) throw IOException("Codex response too large")
-                body.append(buffer, 0, count)
-            }
-            body.toString()
-        } else ""
-        Response(status, body)
-    } finally {
-        connection.disconnect()
     }
+    return requestJson(url, headers, payload, type)
 }

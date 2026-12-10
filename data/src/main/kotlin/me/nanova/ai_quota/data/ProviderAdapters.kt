@@ -43,11 +43,7 @@ internal fun providerAdapters(clock: Clock, githubClientId: String): Map<Provide
         "View quota instructions",
     ),
     Provider.COPILOT to CopilotAdapter(clock, githubClientId),
-    Provider.GROK to UnavailableAdapter(
-        "View coding usage in your Grok Build account. The mobile app cannot read the plan balance directly.",
-        "https://grok.com/dashboard",
-        "Open Grok usage",
-    ),
+    Provider.GROK to GrokAdapter(clock),
 )
 
 private class UnavailableAdapter(note: String, url: String, linkLabel: String = "Open usage page") : ProviderAdapter {

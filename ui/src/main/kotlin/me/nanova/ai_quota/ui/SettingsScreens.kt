@@ -237,7 +237,7 @@ internal fun AccountsScreen(
                     } else {
                         when {
                             code != null -> {
-                                Text("Paste this one-time code on ${code.siteName} and approve access. Return here when you’re done.")
+                                Text("Enter or confirm this code on ${code.siteName} and approve access. Return here when you’re done.")
                                 Surface(
                                     color = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
