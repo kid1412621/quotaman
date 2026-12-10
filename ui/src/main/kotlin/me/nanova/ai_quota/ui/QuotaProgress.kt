@@ -48,6 +48,8 @@ internal fun QuotaLinearProgress(
             modifier = modifier.fillMaxWidth().height(height),
             color = color,
             trackColor = trackColor,
+            // Material's default flattens the wave near empty and full.
+            amplitude = { 1f },
             waveSpeed = 0.dp,
         )
         ProgressBarStyle.CIRCLE -> Unit

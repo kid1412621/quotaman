@@ -10,6 +10,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
@@ -80,6 +81,9 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private const val WIDGET_REFRESH_WORK = "widget-refresh"
+private val WidgetRefreshTargetSize = 48.dp
+private val BatteryHeaderGap = 4.dp
+private val BatteryBarGap = 4.dp
 
 class RefreshQuotaWidget : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
@@ -335,7 +339,7 @@ private fun BatteryWidgetContent(state: MonitorState, now: Instant, refreshing: 
     ) {
         item {
             Row(
-                modifier = GlanceModifier.fillMaxWidth().padding(bottom = 4.dp),
+                modifier = GlanceModifier.fillMaxWidth().padding(bottom = BatteryHeaderGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -362,13 +366,18 @@ private fun BatteryWidgetContent(state: MonitorState, now: Instant, refreshing: 
                 )
             }
         } else if (settings.batteryWidgetLayout == BatteryWidgetLayout.BAR) {
+            val contentHeight = widgetSize.height - inset * 2 - WidgetRefreshTargetSize - BatteryHeaderGap
+            val gapHeight = BatteryBarGap * (lines.size - 1)
+            val rowHeight = ((contentHeight - gapHeight) / lines.size).coerceAtLeast(44.dp)
             items(lines, itemId = { it.ordinal.toLong() }) { provider ->
                 BatteryBarWidgetRow(
                     provider = provider,
                     state = state,
                     widthDp = widgetSize.width.value - 2f * inset.value,
+                    rowHeight = rowHeight,
                     compact = compact,
                     first = provider == lines.first(),
+                    bottomGap = if (provider == lines.last()) 0.dp else BatteryBarGap,
                 )
             }
         } else {
@@ -466,8 +475,10 @@ private fun BatteryBarWidgetRow(
     provider: Provider,
     state: MonitorState,
     widthDp: Float,
+    rowHeight: Dp,
     compact: Boolean,
     first: Boolean,
+    bottomGap: Dp,
 ) {
     val colors = GlanceTheme.colors
     val context = LocalContext.current
@@ -482,7 +493,6 @@ private fun BatteryBarWidgetRow(
             Triple(colors.secondaryContainer, colors.secondary, colors.onSecondaryContainer)
         }
     }
-    val rowHeight = if (compact) 44.dp else 48.dp
     val track = trackColor.getColor(context)
     val bitmap = renderBatteryBarBitmap(
         progress = fraction ?: 0f,
@@ -493,7 +503,7 @@ private fun BatteryBarWidgetRow(
         density = context.resources.displayMetrics.density,
         rtl = context.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL,
     )
-    Box(GlanceModifier.fillMaxWidth().padding(bottom = 4.dp)) {
+    Box(GlanceModifier.fillMaxWidth().padding(bottom = bottomGap)) {
         Box(
             modifier = GlanceModifier.fillMaxWidth().height(rowHeight)
                 .background(ImageProvider(bitmap), contentScale = ContentScale.FillBounds)
@@ -542,7 +552,7 @@ private fun providerDetailIntent(context: Context, provider: Provider): Intent =
 @Composable
 private fun WidgetRefreshButton(refreshing: Boolean) {
     val colors = GlanceTheme.colors
-    val target = GlanceModifier.size(48.dp)
+    val target = GlanceModifier.size(WidgetRefreshTargetSize)
     Box(
         modifier = if (refreshing) target else target.clickable(actionRunCallback<RefreshQuotaWidget>()),
         contentAlignment = Alignment.Center,
