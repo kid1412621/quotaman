@@ -43,10 +43,14 @@ internal class GrokAdapter(private val clock: Clock) : ProviderAdapter {
                 put("X-XAI-Token-Auth", "xai-grok-cli")
                 credential.accountId?.let { put("x-userid", it) }
             }
-            val response = requestJson("https://cli-chat-proxy.grok.com/v1/billing?format=credits", headers)
+            val response = requestJson("$PROXY_URL/billing?format=credits", headers)
             when (response.status) {
-                200 -> readGrokUsage(response.json, clock.instant())?.let { FetchResult.Success(it) }
-                    ?: FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
+                200 -> {
+                    val reading = readGrokUsage(response.json, clock.instant())
+                        ?: return@withContext FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
+                    val plan = fetchSubscriptionPlan(headers) ?: reading.subscriptionPlan
+                    FetchResult.Success(reading.copy(subscriptionPlan = plan))
+                }
                 401 -> FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
                 403, 404 -> FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
                 else -> FetchResult.Failed(AccountStatus.REFRESH_FAILED)
@@ -56,6 +60,24 @@ internal class GrokAdapter(private val clock: Clock) : ProviderAdapter {
         } catch (_: JSONException) {
             FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
         }
+    }
+
+    private fun fetchSubscriptionPlan(headers: Map<String, String>): String? = try {
+        val settings = requestJson("$PROXY_URL/settings", headers)
+        if (settings.status == 200) {
+            val body = settings.json
+            body.string("subscription_tier_display") ?: body.string("subscription_tier")
+        } else {
+            null
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: JSONException) {
+        null
+    }
+
+    private companion object {
+        const val PROXY_URL = "https://cli-chat-proxy.grok.com/v1"
     }
 }
 
