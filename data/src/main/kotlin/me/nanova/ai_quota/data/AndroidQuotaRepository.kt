@@ -5,6 +5,7 @@ import me.nanova.ai_quota.domain.Account
 import me.nanova.ai_quota.domain.AccountStatus
 import me.nanova.ai_quota.domain.AlertPreferences
 import me.nanova.ai_quota.domain.AppSettings
+import me.nanova.ai_quota.domain.BatteryWidgetLayout
 import me.nanova.ai_quota.domain.BrowserApproval
 import me.nanova.ai_quota.domain.BrowserConnectResult
 import me.nanova.ai_quota.domain.ConnectionMethod
@@ -43,6 +44,8 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
     private val connectionAttempts = Provider.entries.associateWith { 0L }.toMutableMap()
 
     override val access = adapters.mapValues { it.value.access }
+
+    private val savedWidgetStyle = preferences.getString("widget_style", null)
 
     private val mutableState = MutableStateFlow(
         MonitorState(
@@ -88,9 +91,13 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
                 widgetProgressStyle = ProgressBarStyle.entries.firstOrNull {
                     it.name == preferences.getString("widget_progress_style", null)
                 } ?: ProgressBarStyle.CURLY,
-                widgetStyle = WidgetStyle.entries.firstOrNull {
-                    it.name == preferences.getString("widget_style", null)
-                } ?: WidgetStyle.STANDARD,
+                widgetStyle = when (savedWidgetStyle) {
+                    "BATTERY_BARS" -> WidgetStyle.BATTERY
+                    else -> WidgetStyle.entries.firstOrNull { it.name == savedWidgetStyle } ?: WidgetStyle.STANDARD
+                },
+                batteryWidgetLayout = BatteryWidgetLayout.entries.firstOrNull {
+                    it.name == preferences.getString("battery_widget_layout", null)
+                } ?: if (savedWidgetStyle == "BATTERY_BARS") BatteryWidgetLayout.BAR else BatteryWidgetLayout.CIRCLE,
             ),
         )
     )
@@ -290,6 +297,7 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
             .putString("app_progress_style", settings.appProgressStyle.name)
             .putString("widget_progress_style", settings.widgetProgressStyle.name)
             .putString("widget_style", settings.widgetStyle.name)
+            .putString("battery_widget_layout", settings.batteryWidgetLayout.name)
             .apply()
         mutableState.update { it.copy(settings = settings) }
     }

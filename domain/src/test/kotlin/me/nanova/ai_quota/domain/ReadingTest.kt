@@ -118,5 +118,6 @@ class ReadingTest {
         assertEquals(ProgressBarStyle.CURLY, defaults.appProgressStyle)
         assertEquals(ProgressBarStyle.CURLY, defaults.widgetProgressStyle)
         assertEquals(WidgetStyle.STANDARD, defaults.widgetStyle)
+        assertEquals(BatteryWidgetLayout.CIRCLE, defaults.batteryWidgetLayout)
     }
 }

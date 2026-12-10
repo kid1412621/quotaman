@@ -166,6 +166,10 @@ enum class WidgetStyle(val label: String) {
     STANDARD("Standard"), BATTERY("Battery"),
 }
 
+enum class BatteryWidgetLayout(val label: String) {
+    CIRCLE("Circle"), BAR("Bar"),
+}
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
@@ -177,6 +181,7 @@ data class AppSettings(
     val appProgressStyle: ProgressBarStyle = ProgressBarStyle.CURLY,
     val widgetProgressStyle: ProgressBarStyle = ProgressBarStyle.CURLY,
     val widgetStyle: WidgetStyle = WidgetStyle.STANDARD,
+    val batteryWidgetLayout: BatteryWidgetLayout = BatteryWidgetLayout.CIRCLE,
 )
 
 data class MonitorState(

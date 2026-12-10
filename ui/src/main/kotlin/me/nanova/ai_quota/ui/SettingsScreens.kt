@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
@@ -18,8 +19,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -44,10 +49,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.HapticFeedbackConstantsCompat
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.nanova.ai_quota.domain.AlertPreferences
+import me.nanova.ai_quota.domain.BatteryWidgetLayout
 import me.nanova.ai_quota.domain.ConnectionMethod
 import me.nanova.ai_quota.domain.MonitorState
 import me.nanova.ai_quota.domain.ProgressBarStyle
@@ -340,6 +347,18 @@ internal fun WidgetSettings(
                     ConnectedChoices(ProgressBarStyle.entries, settings.widgetProgressStyle, ProgressBarStyle::label) { style ->
                         model.updateSettings { it.copy(widgetProgressStyle = style) }
                     }
+                } else {
+                    Spacer(Modifier.height(MdSpacing.xxs))
+                    Text(
+                        "Battery layout",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ConnectedChoices(
+                        BatteryWidgetLayout.entries, settings.batteryWidgetLayout, BatteryWidgetLayout::label,
+                    ) { layout ->
+                        model.updateSettings { it.copy(batteryWidgetLayout = layout) }
+                    }
                 }
             }
         }
@@ -351,14 +370,16 @@ internal fun WidgetSettings(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(if (state.demo) "Demo preview" else "Widget preview", style = MaterialTheme.typography.titleLarge)
-                    if (settings.widgetStyle == WidgetStyle.BATTERY && state.widgetOrder.any { it in state.widgetProviders }) {
+                    if (settings.widgetStyle != WidgetStyle.STANDARD && state.widgetOrder.any { it in state.widgetProviders }) {
                         QuotaRefreshButton(refreshing) { model.refresh(force = true) }
                     }
                 }
                 val selected = state.widgetOrder.filter { it in state.widgetProviders }.mapNotNull { provider ->
                     state.reading(provider)?.let { provider to it }
                 }
-                if (selected.isEmpty()) Text("No readings to show")
+                if (settings.widgetStyle == WidgetStyle.BATTERY && settings.batteryWidgetLayout == BatteryWidgetLayout.BAR) {
+                    BatteryBarsWidgetPreview(state)
+                } else if (selected.isEmpty()) Text("No readings to show")
                 else if (settings.widgetStyle == WidgetStyle.BATTERY) {
                     BatteryWidgetPreview(selected, state, now)
                 } else {
@@ -798,6 +819,66 @@ private fun Toggle(
         trailingContent = { Switch(checked, onCheckedChange = null, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) { Text(label) }
+}
+
+@Composable
+private fun BatteryBarsWidgetPreview(state: MonitorState) {
+    val settings = state.settings
+    val colors = MaterialTheme.colorScheme
+    val providers = state.widgetOrder.filter {
+        it in state.widgetProviders && (state.demo || it in state.accounts)
+    }
+    if (providers.isEmpty()) {
+        Text("No provider readings")
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        providers.forEachIndexed { index, provider ->
+            val allowance = state.previews(provider, widget = true).firstOrNull()
+            val progress = allowance?.displayedFraction(settings.quotaValueMode)?.toFloat() ?: 0f
+            val (track, accent, contentColor) = when (allowance?.quotaStatus(settings.lowQuotaThresholdPercent)) {
+                QuotaStatus.LOW, QuotaStatus.EXHAUSTED -> Triple(colors.errorContainer, colors.error, colors.onErrorContainer)
+                else -> if (index == 0) {
+                    Triple(colors.primaryContainer, colors.primary, colors.onPrimaryContainer)
+                } else {
+                    Triple(colors.secondaryContainer, colors.secondary, colors.onSecondaryContainer)
+                }
+            }
+            val fill = lerp(track, accent, 0.35f)
+            Surface(color = track, contentColor = contentColor, shape = RoundedCornerShape(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).drawBehind {
+                        val filledWidth = size.width * progress.coerceIn(0f, 1f)
+                        val start = if (layoutDirection == LayoutDirection.Rtl) size.width - filledWidth else 0f
+                        val radius = 16.dp.toPx()
+                        if (filledWidth > 0f) {
+                            drawRoundRect(
+                                color = fill,
+                                topLeft = Offset(start, 0f),
+                                size = Size(filledWidth, size.height),
+                                cornerRadius = CornerRadius(radius.coerceAtMost(filledWidth / 2f), radius),
+                            )
+                        }
+                    }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(painterResource(provider.iconRes), null, Modifier.size(20.dp))
+                    Text(
+                        provider.label, Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        allowance?.valueText(settings.quotaValueMode) ?: "—",
+                        style = MaterialTheme.typography.titleMedium.scaleQuotaText(settings)
+                            .copy(fontFeatureSettings = "tnum"),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

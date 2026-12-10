@@ -15,6 +15,35 @@ import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+internal fun renderBatteryBarBitmap(
+    progress: Float,
+    @ColorInt fillColor: Int,
+    @ColorInt trackColor: Int,
+    widthDp: Float,
+    heightDp: Float,
+    density: Float,
+    rtl: Boolean,
+): Bitmap {
+    val width = (widthDp * density).roundToInt().coerceAtLeast(1)
+    val height = (heightDp * density).roundToInt().coerceAtLeast(1)
+    val bitmap = createBitmap(width, height)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = trackColor }
+    val radius = 16f * density
+    canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, paint)
+    val filledWidth = width * progress.coerceIn(0f, 1f)
+    if (filledWidth > 0f) {
+        canvas.clipPath(Path().apply {
+            addRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, Path.Direction.CW)
+        })
+        paint.color = fillColor
+        val start = if (rtl) width - filledWidth else 0f
+        val fillRadius = radius.coerceAtMost(filledWidth / 2f)
+        canvas.drawRoundRect(start, 0f, start + filledWidth, height.toFloat(), fillRadius, radius, paint)
+    }
+    return bitmap
+}
+
 internal fun renderWavyProgressBitmap(
     progress: Float,
     @ColorInt activeColor: Int,

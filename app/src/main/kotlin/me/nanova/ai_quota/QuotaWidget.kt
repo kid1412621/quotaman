@@ -8,6 +8,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +40,7 @@ import androidx.glance.LocalSize
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
@@ -57,6 +59,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import me.nanova.ai_quota.domain.AccountStatus
+import me.nanova.ai_quota.domain.BatteryWidgetLayout
 import me.nanova.ai_quota.domain.MonitorState
 import me.nanova.ai_quota.domain.ProgressBarStyle
 import me.nanova.ai_quota.domain.Provider
@@ -134,11 +137,9 @@ private fun WidgetContent(
     refreshing: Boolean,
     forcedStyle: WidgetStyle? = null,
 ) {
-    val style = forcedStyle ?: state.settings.widgetStyle
-    if (style == WidgetStyle.BATTERY) {
-        BatteryWidgetContent(state, now, refreshing)
-    } else {
-        StandardWidgetContent(state, now, refreshing)
+    when (forcedStyle ?: state.settings.widgetStyle) {
+        WidgetStyle.STANDARD -> StandardWidgetContent(state, now, refreshing)
+        WidgetStyle.BATTERY -> BatteryWidgetContent(state, now, refreshing)
     }
 }
 
@@ -360,6 +361,16 @@ private fun BatteryWidgetContent(state: MonitorState, now: Instant, refreshing: 
                     style = TextStyle(color = colors.onSurface),
                 )
             }
+        } else if (settings.batteryWidgetLayout == BatteryWidgetLayout.BAR) {
+            items(lines, itemId = { it.ordinal.toLong() }) { provider ->
+                BatteryBarWidgetRow(
+                    provider = provider,
+                    state = state,
+                    widthDp = widgetSize.width.value - 2f * inset.value,
+                    compact = compact,
+                    first = provider == lines.first(),
+                )
+            }
         } else {
             val rows = lines.chunked(columns)
             items(rows.size) { rowIndex ->
@@ -445,6 +456,78 @@ private fun BatteryWidgetContent(state: MonitorState, now: Instant, refreshing: 
                         Spacer(GlanceModifier.defaultWeight())
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryBarWidgetRow(
+    provider: Provider,
+    state: MonitorState,
+    widthDp: Float,
+    compact: Boolean,
+    first: Boolean,
+) {
+    val colors = GlanceTheme.colors
+    val context = LocalContext.current
+    val settings = state.settings
+    val allowance = state.previews(provider, widget = true).firstOrNull()
+    val fraction = allowance?.displayedFraction(settings.quotaValueMode)?.toFloat()
+    val (trackColor, accent, contentColor) = when (allowance?.quotaStatus(settings.lowQuotaThresholdPercent)) {
+        QuotaStatus.LOW, QuotaStatus.EXHAUSTED -> Triple(colors.errorContainer, colors.error, colors.onErrorContainer)
+        else -> if (first) {
+            Triple(colors.primaryContainer, colors.primary, colors.onPrimaryContainer)
+        } else {
+            Triple(colors.secondaryContainer, colors.secondary, colors.onSecondaryContainer)
+        }
+    }
+    val rowHeight = if (compact) 44.dp else 48.dp
+    val track = trackColor.getColor(context)
+    val bitmap = renderBatteryBarBitmap(
+        progress = fraction ?: 0f,
+        fillColor = lerp(track, accent.getColor(context), 0.35f).toArgb(),
+        trackColor = track.toArgb(),
+        widthDp = widthDp,
+        heightDp = rowHeight.value,
+        density = context.resources.displayMetrics.density,
+        rtl = context.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL,
+    )
+    Box(GlanceModifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Box(
+            modifier = GlanceModifier.fillMaxWidth().height(rowHeight)
+                .background(ImageProvider(bitmap), contentScale = ContentScale.FillBounds)
+                .cornerRadius(16.dp)
+                .clickable(actionStartActivity(providerDetailIntent(context, provider))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    provider = ImageProvider(provider.iconRes),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(20.dp),
+                    colorFilter = ColorFilter.tint(contentColor),
+                )
+                Spacer(GlanceModifier.width(8.dp))
+                Text(
+                    provider.label,
+                    modifier = GlanceModifier.defaultWeight(),
+                    style = TextStyle(color = contentColor, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                )
+                Spacer(GlanceModifier.width(8.dp))
+                Text(
+                    allowance?.valueText(settings.quotaValueMode) ?: "—",
+                    style = TextStyle(
+                        color = contentColor,
+                        fontSize = (if (compact) 14.sp else 16.sp) * settings.quotaTextSize.scale,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
             }
         }
     }
