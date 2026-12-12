@@ -13,7 +13,15 @@ import java.util.concurrent.TimeUnit
 
 class QuotaApplication : Application() {
     private val clock = Clock.systemUTC()
-    val repository by lazy { AndroidQuotaRepository(this, clock, BuildConfig.GITHUB_APP_CLIENT_ID) }
+    val repository by lazy {
+        AndroidQuotaRepository(
+            this,
+            clock,
+            BuildConfig.GITHUB_APP_CLIENT_ID,
+            BuildConfig.ANTIGRAVITY_OAUTH_CLIENT_ID,
+            BuildConfig.ANTIGRAVITY_OAUTH_CLIENT_SECRET,
+        )
+    }
     val refreshQuotas by lazy { RefreshQuotas(repository, clock) }
     val alerts by lazy { QuotaAlerts(this, repository, clock) }
 

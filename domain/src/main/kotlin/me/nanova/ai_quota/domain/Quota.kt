@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 enum class Provider(val label: String) {
     CODEX("OpenAI Codex"),
     CLAUDE("Claude Code"),
+    GEMINI("Gemini"),
     ANTIGRAVITY("Google Antigravity"),
     COPILOT("GitHub Copilot"),
     GROK("Grok Build"),
@@ -104,17 +105,16 @@ data class Account(
     val connectionMethod: ConnectionMethod? = null,
 )
 
-enum class ConnectionMethod(val title: String, val description: String) {
-    BROWSER_OAUTH("Sign in with browser", "Sign in on the provider's website and authorize access to your account."),
-    WEB_SESSION("Sign in within app", "Sign in here and save your session securely on this device."),
-    DEVICE_CODE("Device code", "Copy a one-time code and enter it on the provider's website to approve access."),
-    PERSONAL_ACCESS_TOKEN("Personal access token", "Generate a token in your account settings and paste it here."),
+enum class ConnectionMethod(val title: String, val description: String, val preference: Int) {
+    BROWSER_OAUTH("Sign in with browser", "Sign in on the provider's website and authorize access to your account.", 2),
+    WEB_SESSION("Sign in within app", "Sign in here and save your session securely on this device.", 1),
+    DEVICE_CODE("Device code", "Copy a one-time code and enter it on the provider's website to approve access.", 0),
+    PERSONAL_ACCESS_TOKEN("Personal access token", "Generate a token in your account settings and paste it here.", 3),
 }
 
 data class ConnectionOption(
     val method: ConnectionMethod,
     val instructions: String? = null,
-    val experimental: Boolean = false,
 )
 
 data class CredentialPrompt(
@@ -124,14 +124,74 @@ data class CredentialPrompt(
     val setupUrl: String,
 )
 
+data class WebSignIn(
+    val startUrl: String,
+    val cookieUrl: String,
+    val finishHost: String,
+    val requiredCookiePrefix: String,
+    val acceptedCookiePrefixes: List<String>,
+)
+
+data class BrowserSignIn(
+    val authorizationUrl: String,
+    val instructions: String,
+    val redirectPrefix: String,
+)
+
+sealed interface BrowserCallback {
+    data class Ready(val callback: String) : BrowserCallback
+    data object Closed : BrowserCallback
+    data object TimedOut : BrowserCallback
+}
+
 data class ProviderAccess(
     val note: String,
     val url: String,
     val credential: CredentialPrompt? = null,
     val methods: List<ConnectionOption> = emptyList(),
     val linkLabel: String = "Open usage page",
+    val webSignIn: WebSignIn? = null,
 ) {
     val canConnect: Boolean get() = methods.isNotEmpty()
+}
+
+/** Chrome mobile agent without the WebView marker. Google rejects the default WebView agent during sign-in. */
+const val SESSION_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+fun WebSignIn.acceptsCookie(name: String): Boolean = acceptedCookiePrefixes.any { prefix ->
+    name == prefix || name.startsWith(prefix) && (prefix.endsWith("token") || prefix.endsWith("PSID"))
+}
+
+fun WebSignIn.geminiAccountIndex(pageUrl: String): String? {
+    if (!finishHost.equals("gemini.google.com", ignoreCase = true)) return null
+    val uri = runCatching { java.net.URI(pageUrl) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase() ?: return null
+    val expected = finishHost.lowercase()
+    if (host != expected && !host.endsWith(".$expected")) return null
+    return GEMINI_ACCOUNT.find(uri.path.orEmpty())?.groupValues?.get(1) ?: "0"
+}
+
+private val GEMINI_ACCOUNT = Regex("^/u/(\\d+)(?:/|$)")
+
+fun WebSignIn.pageFinished(pageUrl: String): Boolean {
+    val host = runCatching { java.net.URI(pageUrl).host }.getOrNull()?.lowercase() ?: return false
+    val expected = finishHost.lowercase()
+    return host == expected || host.endsWith(".$expected")
+}
+
+fun WebSignIn.captureSession(rawCookie: String?): String? {
+    if (rawCookie.isNullOrBlank()) return null
+    val kept = rawCookie.split(';').mapNotNull { part ->
+        val name = part.substringBefore('=').trim()
+        val value = part.substringAfter('=', "").trim()
+        if (name.isEmpty() || value.isEmpty() || !acceptsCookie(name)) return@mapNotNull null
+        if (name.any { it !in '!'..'~' } || value.any { it !in '!'..'~' }) return@mapNotNull null
+        name to value
+    }
+    if (kept.none { (name, _) -> name.startsWith(requiredCookiePrefix) }) return null
+    val header = kept.joinToString("; ") { (name, value) -> "$name=$value" }
+    return header.takeIf { it.length <= 24_576 }
 }
 
 data class BrowserApproval(val code: String, val verificationUrl: String, val siteName: String)
@@ -229,6 +289,16 @@ interface QuotaRepository {
     suspend fun refreshDemo()
     suspend fun connect(provider: Provider, credential: String): AccountStatus
     suspend fun connectWithDeviceCode(provider: Provider, onApproval: (BrowserApproval) -> Unit): BrowserConnectResult
+    suspend fun connectWithWebSession(provider: Provider, sessionCookie: String, pageUrl: String): AccountStatus
+    fun invalidateBrowserSignIns(): Long
+    suspend fun startBrowserSignIn(provider: Provider): BrowserSignIn?
+    suspend fun awaitBrowserCallback(provider: Provider): BrowserCallback
+    suspend fun finishBrowserSignIn(
+        provider: Provider,
+        callback: String,
+        method: ConnectionMethod = ConnectionMethod.BROWSER_OAUTH,
+    ): BrowserConnectResult
+    suspend fun cancelBrowserSignIn(startedBefore: Long)
     suspend fun refresh(provider: Provider)
     suspend fun disconnect(provider: Provider)
     suspend fun setWidgetProvider(provider: Provider, visible: Boolean)

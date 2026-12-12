@@ -20,6 +20,7 @@ internal class StoredCredential(
     val refreshToken: String? = null,
     val expiresAt: Instant? = null,
     val accountId: String? = null,
+    val sessionCookie: String? = null,
 )
 
 internal sealed interface DeviceAuthorization {

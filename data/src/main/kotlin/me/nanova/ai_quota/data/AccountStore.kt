@@ -29,6 +29,7 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             .put("refresh_token", credential.refreshToken)
             .put("expires_at", credential.expiresAt?.toEpochMilli())
             .put("account_id", credential.accountId)
+            .put("session_cookie", credential.sessionCookie)
             .toString()
         val alias = keyAlias(provider)
         val key = keyStore().getKey(alias, null) as? SecretKey
@@ -56,10 +57,11 @@ internal class AccountStore(private val preferences: SharedPreferences) {
         if (!value.startsWith("{")) return StoredCredential(value)
         val data = JSONObject(value)
         StoredCredential(
-            accessToken = data.getString("access_token"),
+            accessToken = data.optString("access_token"),
             refreshToken = data.optString("refresh_token").takeIf { it.isNotEmpty() },
             expiresAt = data.optLong("expires_at").takeIf { it > 0 }?.let(Instant::ofEpochMilli),
             accountId = data.optString("account_id").takeIf(String::isNotEmpty),
+            sessionCookie = data.optString("session_cookie").takeIf(String::isNotEmpty),
         )
     }.getOrNull()
 

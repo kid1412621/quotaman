@@ -9,6 +9,9 @@ import me.nanova.ai_quota.domain.ConnectionMethod
 import me.nanova.ai_quota.domain.ConnectionOption
 import me.nanova.ai_quota.domain.ProviderAccess
 import me.nanova.ai_quota.domain.Reading
+import me.nanova.ai_quota.domain.SESSION_USER_AGENT
+import me.nanova.ai_quota.domain.WebSignIn
+import me.nanova.ai_quota.domain.acceptsCookie
 import java.io.IOException
 import java.net.URLEncoder
 import java.time.Clock
@@ -24,20 +27,72 @@ internal class CodexAdapter(private val clock: Clock) : ProviderAdapter {
     override val deviceAuth: DeviceAuth = CodexDeviceAuth(clock)
 
     override val access = ProviderAccess(
-        note = "Connect your ChatGPT account to see Codex quota.",
+        note = "Sign in with ChatGPT to see Codex quota.",
         url = "https://chatgpt.com/settings/usage?tab=overview",
         methods = listOf(
             ConnectionOption(
+                ConnectionMethod.WEB_SESSION,
+                "Sign in at ChatGPT. This phone keeps the session encrypted.",
+            ),
+            ConnectionOption(
                 ConnectionMethod.DEVICE_CODE,
                 "Enable device-code sign-in in your ChatGPT security settings.",
-                experimental = true,
             ),
+        ),
+        webSignIn = WebSignIn(
+            startUrl = "https://chatgpt.com/",
+            cookieUrl = "https://chatgpt.com/",
+            finishHost = "chatgpt.com",
+            requiredCookiePrefix = "__Secure-next-auth.session-token",
+            acceptedCookiePrefixes = listOf("__Secure-next-auth.session-token", "cf_clearance"),
         ),
     )
 
-    override suspend fun fetch(credential: StoredCredential): FetchResult = withContext(Dispatchers.IO) {
+    override suspend fun fetch(credential: StoredCredential): FetchResult {
+        val cookie = credential.sessionCookie
+        return if (cookie == null) fetchUsage(credential) else fetchSession(credential, cookie)
+    }
+
+    private suspend fun fetchSession(credential: StoredCredential, cookie: String): FetchResult = withContext(Dispatchers.IO) {
         try {
-            val response = request("https://chatgpt.com/backend-api/wham/usage", credential = credential)
+            val session = request(
+                "https://chatgpt.com/api/auth/session",
+                credential = null,
+                cookie = cookie,
+                userAgent = SESSION_USER_AGENT,
+            )
+            sessionFailure(session)?.let { return@withContext FetchResult.Failed(it) }
+            val accessToken = session.json.optString("accessToken").takeIf { it.isNotBlank() }
+                ?: return@withContext FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
+            val accept = access.webSignIn?.let { signIn -> { name: String -> signIn.acceptsCookie(name) } } ?: { true }
+            val refreshed = mergeSessionCookies(cookie, session.header("Set-Cookie"), accept)
+            val bearer = StoredCredential(
+                accessToken = accessToken,
+                accountId = chatgptAccountId(accessToken) ?: credential.accountId,
+                sessionCookie = refreshed,
+            )
+            when (val usage = fetchUsage(bearer, cookie = refreshed)) {
+                is FetchResult.Failed -> usage
+                is FetchResult.Success -> FetchResult.Success(
+                    usage.reading,
+                    bearer.takeIf { refreshed != cookie || bearer.accountId != credential.accountId },
+                )
+            }
+        } catch (_: IOException) {
+            FetchResult.Failed(AccountStatus.REFRESH_FAILED)
+        } catch (_: JSONException) {
+            FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
+        }
+    }
+
+    private suspend fun fetchUsage(credential: StoredCredential, cookie: String? = null): FetchResult = withContext(Dispatchers.IO) {
+        try {
+            val response = request(
+                "https://chatgpt.com/backend-api/wham/usage",
+                credential = credential,
+                cookie = cookie,
+                userAgent = if (cookie == null) null else SESSION_USER_AGENT,
+            )
             when (response.status) {
                 200 -> {
                     val reading = readCodexUsage(response.json, clock.instant())
@@ -207,17 +262,28 @@ private fun Response.rejection(): DeviceAuthorization.Rejected = DeviceAuthoriza
     if (status == 429 || status >= 500) Failure.NETWORK else Failure.UNAVAILABLE
 )
 
+private fun chatgptAccountId(token: String): String? = runCatching {
+    val body = token.split('.')[1]
+    val claims = JSONObject(Base64.decode(body, Base64.URL_SAFE or Base64.NO_WRAP).toString(Charsets.UTF_8))
+    claims.optJSONObject("https://api.openai.com/auth")?.optString("chatgpt_account_id")
+        ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }
+}.getOrNull()
+
 private fun request(
     url: String,
     payload: String? = null,
     type: String? = null,
     credential: StoredCredential? = null,
+    cookie: String? = null,
+    userAgent: String? = null,
 ): Response {
     val headers = buildMap {
         if (credential != null) {
             put("Authorization", "Bearer ${credential.accessToken}")
             credential.accountId?.let { put("ChatGPT-Account-ID", it) }
         }
+        if (cookie != null) put("Cookie", cookie)
+        if (userAgent != null) put("User-Agent", userAgent)
     }
     return requestJson(url, headers, payload, type)
 }

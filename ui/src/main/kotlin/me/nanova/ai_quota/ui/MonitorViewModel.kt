@@ -6,13 +6,17 @@ import me.nanova.ai_quota.domain.AccountStatus
 import me.nanova.ai_quota.domain.AlertPreferences
 import me.nanova.ai_quota.domain.AppSettings
 import me.nanova.ai_quota.domain.BrowserApproval
+import me.nanova.ai_quota.domain.BrowserCallback
 import me.nanova.ai_quota.domain.BrowserConnectResult
+import me.nanova.ai_quota.domain.BrowserSignIn
+import me.nanova.ai_quota.domain.ConnectionMethod
 import me.nanova.ai_quota.domain.Provider
 import me.nanova.ai_quota.domain.ProviderOrderTarget
 import me.nanova.ai_quota.domain.QuotaRepository
 import me.nanova.ai_quota.domain.RefreshQuotas
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -34,6 +38,8 @@ class MonitorViewModel(
     val connectionError = mutableConnectionError.asStateFlow()
     private val mutableApproval = MutableStateFlow<BrowserApproval?>(null)
     val browserApproval = mutableApproval.asStateFlow()
+    private val mutableBrowserSignIn = MutableStateFlow<BrowserSignIn?>(null)
+    val browserSignIn = mutableBrowserSignIn.asStateFlow()
     private val mutableConnectedProvider = MutableStateFlow<Provider?>(null)
     val connectedProvider = mutableConnectedProvider.asStateFlow()
     private var connectionJob: Job? = null
@@ -62,6 +68,46 @@ class MonitorViewModel(
         repository.connectWithDeviceCode(provider) { mutableApproval.value = it }
     }
 
+    fun connectWithWebSession(provider: Provider, sessionCookie: String, pageUrl: String) = connectUsing(provider) {
+        BrowserConnectResult.Completed(repository.connectWithWebSession(provider, sessionCookie, pageUrl))
+    }
+
+    fun startBrowserSignIn(
+        provider: Provider,
+        method: ConnectionMethod = ConnectionMethod.BROWSER_OAUTH,
+    ) {
+        if (!mutableConnecting.compareAndSet(false, true)) return
+        clearConnectionFeedback()
+        connectionJob = viewModelScope.launch {
+            val started = try {
+                repository.startBrowserSignIn(provider)
+            } finally {
+                mutableConnecting.value = false
+            }
+            if (!isActive || started == null) {
+                if (isActive && started == null) {
+                    mutableConnectionError.value = "This sign-in method is unavailable."
+                }
+                return@launch
+            }
+            mutableBrowserSignIn.value = started
+            when (val callback = repository.awaitBrowserCallback(provider)) {
+                is BrowserCallback.Ready -> finishBrowserSignIn(provider, callback.callback, method)
+                BrowserCallback.TimedOut ->
+                    mutableConnectionError.value = "That sign-in code expired. Start again to get a new one."
+                BrowserCallback.Closed -> Unit
+            }
+        }
+    }
+
+    fun finishBrowserSignIn(
+        provider: Provider,
+        callback: String,
+        method: ConnectionMethod = ConnectionMethod.BROWSER_OAUTH,
+    ) = connectUsing(provider) {
+        repository.finishBrowserSignIn(provider, callback, method)
+    }
+
     private fun connectUsing(provider: Provider, authorize: suspend () -> BrowserConnectResult) {
         if (!mutableConnecting.compareAndSet(false, true)) return
         clearConnectionFeedback()
@@ -70,13 +116,14 @@ class MonitorViewModel(
                 val result = authorize()
                 if (result == BrowserConnectResult.Completed(AccountStatus.CONNECTED)) {
                     repository.setDemo(false)
+                    mutableBrowserSignIn.value = null
                     mutableConnectedProvider.value = provider
                     onDataChanged()
                 } else {
                     mutableConnectionError.value = when (result) {
-                        BrowserConnectResult.Failure.DECLINED -> "Sign-in was declined. Try again when you’re ready."
-                        BrowserConnectResult.Failure.EXPIRED -> "The approval code expired. Get a new code to try again."
-                        BrowserConnectResult.Failure.UNAVAILABLE -> "Device-code sign-in is unavailable. Check the provider’s sign-in settings and try again."
+                        BrowserConnectResult.Failure.DECLINED -> "Sign-in was not accepted. Try again."
+                        BrowserConnectResult.Failure.EXPIRED -> "That sign-in code expired. Start again to get a new one."
+                        BrowserConnectResult.Failure.UNAVAILABLE -> "This sign-in method is unavailable."
                         BrowserConnectResult.Failure.NETWORK -> "Could not reach the provider. Check your connection and try again."
                         is BrowserConnectResult.Completed -> when (result.status) {
                             AccountStatus.SIGN_IN_EXPIRED -> "${provider.label} did not accept the credential."
@@ -135,8 +182,11 @@ class MonitorViewModel(
     }
 
     fun cancelConnection() {
+        val fence = repository.invalidateBrowserSignIns()
         connectionJob?.cancel()
+        mutableBrowserSignIn.value = null
         clearConnectionFeedback()
+        viewModelScope.launch { repository.cancelBrowserSignIn(fence) }
     }
 
     private fun change(action: suspend () -> Unit) = viewModelScope.launch {

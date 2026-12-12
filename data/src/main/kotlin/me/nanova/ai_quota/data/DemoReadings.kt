@@ -25,12 +25,18 @@ internal fun demoReadings(now: Instant): Map<Provider, Reading> {
                 limit("model", "Weekly · model-specific", 41.0, 65),
             ), now.minusSeconds(240), subscriptionPlan = "Max",
         ),
+        Provider.GEMINI to Reading(
+            listOf(
+                limit("five-hour", "5-hour window", 64.0, 3),
+                limit("weekly", "Weekly limit", 81.0, 80),
+            ),
+            now.minusSeconds(180),
+            subscriptionPlan = "Pro",
+        ),
         Provider.ANTIGRAVITY to Reading(
             listOf(
-                limit("flash-short", "Gemini Flash · 5-hour", 92.0, 4),
-                limit("flash-weekly", "Gemini Flash · weekly", 76.0, 60),
-                limit("pro-short", "Gemini Pro · 5-hour", 61.0, 3),
-                limit("pro-weekly", "Gemini Pro · weekly", 84.0, 60),
+                limit("gemini-5h", "Gemini · 5-hour", 92.0, 4),
+                limit("gemini-weekly", "Gemini · weekly", 76.0, 60),
                 limit("claude-gpt-short", "Claude and GPT · 5-hour", 43.0, 3),
                 limit("claude-gpt-weekly", "Claude and GPT · weekly", 68.0, 60),
             ), now.minusSeconds(420),

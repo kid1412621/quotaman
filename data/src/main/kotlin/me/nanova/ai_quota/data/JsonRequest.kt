@@ -3,10 +3,19 @@ package me.nanova.ai_quota.data
 import java.io.IOException
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
+import me.nanova.ai_quota.domain.AccountStatus
+import me.nanova.ai_quota.domain.SESSION_USER_AGENT
 import org.json.JSONObject
 
-internal class Response(val status: Int, private val body: String) {
-    val json: JSONObject get() = JSONObject(body)
+internal class Response(
+    val status: Int,
+    val text: String,
+    val headers: Map<String, List<String>> = emptyMap(),
+) {
+    val json: JSONObject get() = JSONObject(text)
+
+    fun header(name: String): List<String> =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value.orEmpty()
 }
 
 internal fun requestJson(
@@ -43,13 +52,36 @@ internal fun requestJson(
             while (true) {
                 val count = reader.read(buffer)
                 if (count < 0) break
-                if (body.length + count > 256 * 1024) throw IOException("JSON response too large")
+                if (body.length + count > 512 * 1024) throw IOException("JSON response too large")
                 body.append(buffer, 0, count)
             }
             body.toString()
         }.orEmpty()
-        Response(status, body)
+        val headers = buildMap {
+            connection.headerFields.forEach { (name, values) ->
+                if (name != null) put(name, values)
+            }
+        }
+        Response(status, body, headers)
     } finally {
         connection.disconnect()
     }
+}
+
+internal fun requestSession(url: String, cookie: String, origin: String, referer: String): Response = requestJson(
+    url,
+    mapOf(
+        "Cookie" to cookie,
+        "Origin" to origin,
+        "Referer" to referer,
+        "User-Agent" to SESSION_USER_AGENT,
+    ),
+)
+
+internal fun sessionFailure(response: Response): AccountStatus? = when {
+    response.status == 200 && response.text.trimStart().startsWith("<") -> AccountStatus.SIGN_IN_EXPIRED
+    response.status == 200 -> null
+    response.status == 401 || response.status == 403 || response.status in 300..399 -> AccountStatus.SIGN_IN_EXPIRED
+    response.status == 429 || response.status >= 500 -> AccountStatus.REFRESH_FAILED
+    else -> AccountStatus.REFRESH_FAILED
 }
