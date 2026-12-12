@@ -30,8 +30,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Run domain unit tests
-        run: ./gradlew :domain:test
+      - name: Run domain and data unit tests
+        run: ./gradlew :domain:test :data:testDebugUnitTest
 
       - name: Install Firebase CLI
         run: |
@@ -68,7 +68,7 @@ jobs:
       - name: Upload release APK to Firebase App Distribution
         shell: bash
         env:
-          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_APP_ID: ${{ secrets.QUOTAMAN_FIREBASE_APP_ID }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           FIREBASE_TESTER_GROUPS: ${{ vars.FIREBASE_TESTER_GROUPS || secrets.FIREBASE_TESTER_GROUPS || 'testers' }}
         run: |
@@ -100,5 +100,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Commit: $GITHUB_SHA" \
+            --release-notes "Quotaman adds daily burn history, a resizable calendar widget and animated provider reordering. Installs separately from AI Quota Monitor. Connect your accounts again. ($GITHUB_SHA)" \
             --non-interactive

@@ -7,14 +7,14 @@
         android:scaleX="2.7"
         android:scaleY="2.7"
         android:translateX="21.6"
-        android:translateY="23.6">
+        android:translateY="21.6">
         <path
-            android:pathData="M4,18 A10,10 0 1,1 20,18"
+            android:pathData="M20,15 A9,9 0 1,0 15,20 M15,15 L21,21"
             android:strokeColor="#FFFFFFFF"
             android:strokeLineCap="round"
             android:strokeWidth="1.8" />
         <path
             android:fillColor="#FFD9CCFF"
-            android:pathData="M7,13.5h2.5v5H7z M10.75,10.5h2.5v8h-2.5z M14.5,7.5H17v11h-2.5z" />
+            android:pathData="M6.5,11h2.4v4H6.5z M10.1,9h2.4v6h-2.4z M13.7,7h2.4v5h-2.4z" />
     </group>
 </vector>

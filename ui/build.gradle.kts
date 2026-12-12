@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "me.nanova.ai_quota.ui"
+    namespace = "me.nanova.quotaman.ui"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }

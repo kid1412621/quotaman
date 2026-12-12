@@ -33,16 +33,16 @@ require(antigravityClientSecret.isEmpty() || antigravityClientSecret.matches(Reg
 }
 
 android {
-    namespace = "me.nanova.ai_quota"
+    namespace = "me.nanova.quotaman"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
     defaultConfig {
-        applicationId = "me.nanova.ai_quota"
+        applicationId = "me.nanova.quotaman"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.1.8"
+        versionCode = 10
+        versionName = "0.2.0"
         buildConfigField("String", "GITHUB_APP_CLIENT_ID", "\"$githubAppClientId\"")
         buildConfigField("String", "ANTIGRAVITY_OAUTH_CLIENT_ID", "\"$antigravityClientId\"")
         buildConfigField("String", "ANTIGRAVITY_OAUTH_CLIENT_SECRET", "\"$antigravityClientSecret\"")

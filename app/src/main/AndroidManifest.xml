@@ -18,14 +18,18 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="aiquota" android:host="done" />
+                <data android:scheme="quotaman" android:host="done" />
             </intent-filter>
         </activity>
+        <receiver android:name=".BurnWidgetReceiver" android:exported="false" android:label="@string/burn_widget_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/burn_widget" />
+        </receiver>
         <receiver android:name=".QuotaWidgetReceiver" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget" />
         </receiver>
-        <receiver android:name=".QuotaBatteryWidgetReceiver" android:exported="false" android:label="AI Quota (Battery)">
+        <receiver android:name=".QuotaBatteryWidgetReceiver" android:exported="false" android:label="Quotaman (Battery)">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_battery_widget" />
         </receiver>

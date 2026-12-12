@@ -19,5 +19,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AI Quota Monitor"
+rootProject.name = "Quotaman"
 include(":app", ":domain", ":data", ":ui")

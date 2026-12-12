@@ -1,0 +1,1081 @@
+package me.nanova.quotaman.ui
+
+import android.content.ClipData
+import android.os.Build
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.background
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.view.HapticFeedbackConstantsCompat
+import androidx.core.view.ViewCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.nanova.quotaman.domain.AlertPreferences
+import me.nanova.quotaman.domain.BatteryWidgetLayout
+import me.nanova.quotaman.domain.ConnectionMethod
+import me.nanova.quotaman.domain.MonitorState
+import me.nanova.quotaman.domain.ProgressBarStyle
+import me.nanova.quotaman.domain.Provider
+import me.nanova.quotaman.domain.ProviderAccess
+import me.nanova.quotaman.domain.ProviderOrderTarget
+import me.nanova.quotaman.domain.QuotaDateFormat
+import me.nanova.quotaman.domain.QuotaStatus
+import me.nanova.quotaman.domain.QuotaTextSize
+import me.nanova.quotaman.domain.QuotaValueMode
+import me.nanova.quotaman.domain.ThemeMode
+import me.nanova.quotaman.domain.WidgetStyle
+import me.nanova.quotaman.ui.theme.MdSpacing
+import java.time.Instant
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun SettingsList(content: LazyListScope.() -> Unit) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(MdSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AccountsScreen(
+    state: MonitorState, access: Map<Provider, ProviderAccess>, now: Instant, connecting: Boolean,
+    model: MonitorViewModel, openUrl: (String) -> Unit, openApprovalUrl: (String) -> Unit,
+    requestNotifications: () -> Unit,
+) {
+    val connectionError by model.connectionError.collectAsStateWithLifecycle()
+    val approval by model.browserApproval.collectAsStateWithLifecycle()
+    val browserSignIn by model.browserSignIn.collectAsStateWithLifecycle()
+    val connectedProvider by model.connectedProvider.collectAsStateWithLifecycle()
+    var connectProvider by rememberSaveable { mutableStateOf<Provider?>(null) }
+    var webProvider by rememberSaveable { mutableStateOf<Provider?>(null) }
+    var managingConnection by rememberSaveable { mutableStateOf(false) }
+    var connectionMethod by rememberSaveable { mutableStateOf<ConnectionMethod?>(null) }
+    var openedBrowser by rememberSaveable { mutableStateOf(false) }
+    var reorder by rememberSaveable { mutableStateOf(false) }
+    var disconnectProvider by remember { mutableStateOf<Provider?>(null) }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(connectedProvider) {
+        if (connectedProvider != null && (connectedProvider == connectProvider || connectedProvider == webProvider)) {
+            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            connectProvider = null
+            webProvider = null
+            model.clearConnectionFeedback()
+        }
+    }
+    LaunchedEffect(connectionError) {
+        if (connectionError != null && (connectProvider != null || webProvider != null)) {
+            haptics.performHapticFeedback(HapticFeedbackType.Reject)
+        }
+    }
+    SettingsList {
+        item { SectionTitle("Accounts") }
+        item {
+            SettingsCard {
+                OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { reorder = true }) { Text("Reorder app providers") }
+            }
+        }
+        items(state.appOrder.size, key = { state.appOrder[it].name }) { index ->
+            val provider = state.appOrder[index]
+            val account = state.accounts[provider]
+            val providerAccess = access.getValue(provider)
+            SettingsCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProviderMark(provider)
+                    ProviderName(provider, Modifier.weight(1f, fill = false))
+                    account?.reading?.subscriptionPlan?.let { SubscriptionPlanBadge(it) }
+                }
+                Text(
+                    account?.status?.statusText() ?: if (providerAccess.canConnect) "Disconnected" else "Live connection unavailable",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                account?.connectionMethod?.let { method ->
+                    Text("Via ${method.title.lowercase()}", style = MaterialTheme.typography.bodyMedium)
+                }
+                account?.reading?.let {
+                    Text(
+                        it.updatedText(now, state.settings.refreshIntervalMinutes),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (account == null) Text(providerAccess.note, style = MaterialTheme.typography.bodyMedium)
+                if (account != null || providerAccess.canConnect) {
+                    FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = !connecting, onClick = {
+                        model.clearConnectionFeedback()
+                        managingConnection = account != null
+                        connectionMethod = null
+                        connectProvider = provider
+                    }) { Text(if (account == null) "Connect" else "Manage connection") }
+                } else {
+                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { openUrl(providerAccess.url) }) {
+                        Text(providerAccess.linkLabel)
+                    }
+                }
+                val reading = state.reading(provider)
+                if (!reading?.allowances.isNullOrEmpty()) {
+                    PreviewWindowToggles(state, model, provider, widget = false)
+                }
+                if (account != null) {
+                    val alerts = state.alerts[provider] ?: AlertPreferences()
+                    Text("Notifications", style = MaterialTheme.typography.titleMedium)
+                    Toggle("Low-quota alerts", "At ${state.settings.lowQuotaThresholdPercent}% remaining or less when a balance is available.", alerts.lowQuota) {
+                        if (it) requestNotifications()
+                        model.setAlerts(provider, alerts.copy(lowQuota = it))
+                    }
+                    Toggle("Reset reminders", "Notify me at the estimated reset time for this account’s quota windows.", alerts.resetReminder) {
+                        if (it) requestNotifications()
+                        model.setAlerts(provider, alerts.copy(resetReminder = it))
+                    }
+                }
+            }
+        }
+    }
+    if (reorder) {
+        ProviderOrderDialog("App provider order", state.appOrder, { reorder = false }) { order ->
+            model.setProviderOrder(ProviderOrderTarget.APP, order)
+        }
+    }
+    connectProvider?.takeIf { connectionMethod == null }?.let { provider ->
+        val providerAccess = access.getValue(provider)
+        ConnectionSheet(
+            provider = provider,
+            access = providerAccess,
+            account = state.accounts[provider],
+            managing = managingConnection,
+            connecting = connecting,
+            dateFormat = state.settings.quotaDateFormat,
+            onClose = { connectProvider = null },
+            onChoose = { method ->
+                if (method == ConnectionMethod.WEB_SESSION) {
+                    connectProvider = null
+                    webProvider = provider
+                } else {
+                    connectionMethod = method
+                    openedBrowser = false
+                    if (method == ConnectionMethod.DEVICE_CODE) model.connectWithDeviceCode(provider)
+                }
+            },
+            onSwitch = { managingConnection = false },
+            onOpenUsage = { openUrl(providerAccess.url) },
+            onDisconnect = {
+                connectProvider = null
+                disconnectProvider = provider
+            },
+        )
+    }
+    connectProvider?.takeIf { connectionMethod != null }?.let { provider ->
+        val providerAccess = access.getValue(provider)
+        val manualEntry = connectionMethod == ConnectionMethod.PERSONAL_ACCESS_TOKEN
+        val browserSignInMethod = connectionMethod == ConnectionMethod.BROWSER_OAUTH
+        val browserCode = rememberSaveable(provider) { mutableStateOf("") }
+        LaunchedEffect(provider, browserSignInMethod) {
+            if (browserSignInMethod && browserSignIn == null) model.startBrowserSignIn(provider)
+        }
+        LaunchedEffect(browserSignIn?.authorizationUrl) {
+            val url = browserSignIn?.authorizationUrl ?: return@LaunchedEffect
+            if (!openedBrowser) {
+                openedBrowser = true
+                openApprovalUrl(url)
+            }
+        }
+        val prompt = providerAccess.credential
+        val credential = remember(provider) { TextFieldState() }
+        val close = {
+            model.cancelConnection()
+            connectProvider = null
+        }
+        val code = approval
+        val action = if (provider in state.accounts) "Reconnect" else "Connect"
+        AlertDialog(
+            onDismissRequest = close,
+            title = { Text("$action ${provider.label}") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (manualEntry && prompt != null) {
+                        Text(prompt.instructions)
+                        TextButton(shapes = ButtonDefaults.shapes(), onClick = { openUrl(prompt.setupUrl) }) { Text(prompt.setupLabel) }
+                        OutlinedSecureTextField(
+                            state = credential,
+                            label = { Text(prompt.label) },
+                            modifier = Modifier.fillMaxWidth().semantics {
+                                // Keep the accessibility text masked as well as the rendered field.
+                                editableText = AnnotatedString("•".repeat(credential.text.length))
+                            },
+                            enabled = !connecting,
+                            shape = MaterialTheme.shapes.large,
+                            textObfuscationMode = TextObfuscationMode.Hidden,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        )
+                    } else if (browserSignInMethod) {
+                        Text(browserSignIn?.instructions ?: "Waiting for the provider to return to this app.")
+                        OutlinedTextField(
+                            value = browserCode.value,
+                            onValueChange = { browserCode.value = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !connecting,
+                            label = { Text("Sign-in code") },
+                            singleLine = true,
+                        )
+                        TextButton(
+                            shapes = ButtonDefaults.shapes(),
+                            enabled = !connecting && (browserSignIn != null || connectionError != null),
+                            onClick = {
+                                if (connectionError != null) {
+                                    openedBrowser = false
+                                    model.startBrowserSignIn(provider)
+                                } else {
+                                    browserSignIn?.let { openApprovalUrl(it.authorizationUrl) }
+                                }
+                            },
+                        ) { Text(if (connectionError != null) "Start sign-in again" else "Open the sign-in page again") }
+                    } else {
+                        when {
+                            code != null -> {
+                                Text("Enter or confirm this code on ${code.siteName} and approve access. Return here when you’re done.")
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    shape = MaterialTheme.shapes.large,
+                                ) {
+                                    Text(
+                                        code.code,
+                                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                    )
+                                }
+                            }
+                            connecting -> Text("Requesting a sign-in code…")
+                        }
+                    }
+                    connectionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (providerAccess.methods.size > 1) {
+                        TextButton(shapes = ButtonDefaults.shapes(), onClick = {
+                            model.cancelConnection()
+                            managingConnection = false
+                            connectionMethod = null
+                        }) { Text("Choose another method") }
+                    }
+                    if (connecting) LoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
+                }
+            },
+            confirmButton = {
+                when {
+                    manualEntry -> Button(
+                        shapes = ButtonDefaults.shapes(),
+                        enabled = credential.text.isNotBlank() && !connecting,
+                        onClick = { model.connect(provider, credential.text.toString()) },
+                    ) { Text(action) }
+                    browserSignInMethod -> Button(
+                        shapes = ButtonDefaults.shapes(),
+                        enabled = browserCode.value.isNotBlank() && !connecting,
+                        onClick = { model.finishBrowserSignIn(provider, browserCode.value) },
+                    ) { Text(action) }
+                    code != null -> Button(shapes = ButtonDefaults.shapes(), onClick = {
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("${code.siteName} approval code", code.code)))
+                            openApprovalUrl(code.verificationUrl)
+                        }
+                    }) { Text("Copy code and open ${code.siteName}") }
+                    !connecting -> Button(shapes = ButtonDefaults.shapes(), onClick = { model.connectWithDeviceCode(provider) }) { Text("Get a sign-in code") }
+                }
+            },
+            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = close) { Text("Cancel") } },
+        )
+    }
+    disconnectProvider?.let { provider ->
+        AlertDialog(
+            onDismissRequest = { disconnectProvider = null },
+            title = { Text("Disconnect ${provider.label}?") },
+            text = { Text("This removes the saved sign-in, readings and daily burn history, and cancels this provider’s alerts.") },
+            confirmButton = {
+                Button(
+                    shapes = ButtonDefaults.shapes(),
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        model.disconnect(provider)
+                        disconnectProvider = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) { Text("Disconnect") }
+            },
+            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { disconnectProvider = null }) { Text("Cancel") } },
+        )
+    }
+    webProvider?.let { provider ->
+        val signIn = access.getValue(provider).webSignIn
+        val cancelWeb = {
+            model.cancelConnection()
+            webProvider = null
+        }
+        LaunchedEffect(provider) {
+            if (signIn == null && browserSignIn == null) {
+                model.startBrowserSignIn(provider, ConnectionMethod.WEB_SESSION)
+            }
+        }
+        if (signIn != null) {
+            SessionSignIn(
+                provider = provider,
+                signIn = signIn,
+                connecting = connecting,
+                error = connectionError,
+                onCaptured = { cookie, pageUrl -> model.connectWithWebSession(provider, cookie, pageUrl) },
+                onCancel = cancelWeb,
+            )
+        } else {
+            OAuthWebSignIn(
+                provider = provider,
+                authorizationUrl = browserSignIn?.authorizationUrl,
+                connecting = connecting,
+                error = connectionError,
+                onCancel = cancelWeb,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun WidgetSettings(
+    state: MonitorState, now: Instant, refreshing: Boolean, model: MonitorViewModel, pinWidget: (() -> Unit)?,
+    pinBurnWidget: (() -> Unit)?,
+) {
+    var reorder by rememberSaveable { mutableStateOf(false) }
+    val settings = state.settings
+    SettingsList {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("Home screen widget")
+                Text("Choose the providers to include in your home screen widget.")
+                if (pinWidget != null) {
+                    Button(shapes = ButtonDefaults.shapes(), onClick = pinWidget) { Text("Add to home screen") }
+                } else {
+                    Text("Add ${stringResource(R.string.app_name)} from your launcher’s widget picker.")
+                }
+                OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { reorder = true }) { Text("Reorder widget providers") }
+            }
+        }
+        item {
+            SettingsCard {
+                Text("Daily burn", style = MaterialTheme.typography.titleLarge)
+                Text("Tap the provider or window on the widget to switch it. Tap the calendar to open the provider.")
+                if (pinBurnWidget != null) {
+                    FilledTonalButton(onClick = pinBurnWidget, shapes = ButtonDefaults.shapes()) { Text("Add daily burn widget") }
+                } else {
+                    Text("Choose Quotaman (Daily burn) in your widget picker.")
+                }
+            }
+        }
+        item {
+            SettingsCard {
+                Text("Widget appearance", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Widget style",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ConnectedChoices(WidgetStyle.entries, settings.widgetStyle, WidgetStyle::label) { style ->
+                    model.updateSettings { it.copy(widgetStyle = style) }
+                }
+                if (settings.widgetStyle == WidgetStyle.STANDARD) {
+                    Spacer(Modifier.height(MdSpacing.xxs))
+                    Text(
+                        "Widget progress bar",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ConnectedChoices(ProgressBarStyle.entries, settings.widgetProgressStyle, ProgressBarStyle::label) { style ->
+                        model.updateSettings { it.copy(widgetProgressStyle = style) }
+                    }
+                } else {
+                    Spacer(Modifier.height(MdSpacing.xxs))
+                    Text(
+                        "Battery layout",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ConnectedChoices(
+                        BatteryWidgetLayout.entries, settings.batteryWidgetLayout, BatteryWidgetLayout::label,
+                    ) { layout ->
+                        model.updateSettings { it.copy(batteryWidgetLayout = layout) }
+                    }
+                }
+            }
+        }
+        item {
+            SettingsCard {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(if (state.demo) "Demo preview" else "Widget preview", style = MaterialTheme.typography.titleLarge)
+                    if (settings.widgetStyle != WidgetStyle.STANDARD && state.widgetOrder.any { it in state.widgetProviders }) {
+                        QuotaRefreshButton(refreshing) { model.refresh(force = true) }
+                    }
+                }
+                val selected = state.widgetOrder.filter { it in state.widgetProviders }.mapNotNull { provider ->
+                    state.reading(provider)?.let { provider to it }
+                }
+                if (settings.widgetStyle == WidgetStyle.BATTERY && settings.batteryWidgetLayout == BatteryWidgetLayout.BAR) {
+                    BatteryBarsWidgetPreview(state)
+                } else if (selected.isEmpty()) Text("No readings to show")
+                else if (settings.widgetStyle == WidgetStyle.BATTERY) {
+                    BatteryWidgetPreview(selected, state, now)
+                } else {
+                    selected.forEachIndexed { index, (provider, reading) ->
+                        val allowances = state.previews(provider, widget = true)
+                        val colors = MaterialTheme.colorScheme
+                        Surface(
+                            color = colors.surface,
+                            shape = MaterialTheme.shapes.large,
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    ProviderMark(provider)
+                                    ProviderName(provider, Modifier.weight(1f))
+                                    reading.subscriptionPlan?.let { SubscriptionPlanBadge(it) }
+                                    if (index == 0) {
+                                        QuotaRefreshButton(refreshing) { model.refresh(force = true) }
+                                    }
+                                }
+                                allowances.forEach { allowance ->
+                                    val usageColor = when (allowance.quotaStatus(state.settings.lowQuotaThresholdPercent)) {
+                                        QuotaStatus.LOW, QuotaStatus.EXHAUSTED -> colors.error
+                                        else -> colors.primary
+                                    }
+                                    val fraction = allowance.displayedFraction(settings.quotaValueMode)?.toFloat()
+                                    if (settings.widgetProgressStyle == ProgressBarStyle.CIRCLE && fraction != null) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            QuotaCircularProgress(
+                                                progress = fraction,
+                                                color = usageColor,
+                                                trackColor = colors.surfaceVariant,
+                                                size = 44.dp * settings.quotaTextSize.scale.coerceAtMost(1.25f),
+                                                strokeWidth = 4.dp,
+                                                labelStyle = MaterialTheme.typography.labelSmall.scaleQuotaText(settings),
+                                            )
+                                            Column(Modifier.weight(1f)) {
+                                                Text(allowance.displayLabel(), style = MaterialTheme.typography.titleSmall.scaleQuotaText(settings))
+                                                Text(allowance.widgetSummary(now, settings), style = MaterialTheme.typography.bodySmall.scaleQuotaText(settings))
+                                            }
+                                        }
+                                    } else {
+                                        Text(allowance.displayLabel(), style = MaterialTheme.typography.titleSmall.scaleQuotaText(settings))
+                                        fraction?.let {
+                                            QuotaLinearProgress(
+                                                progress = it,
+                                                style = settings.widgetProgressStyle,
+                                                color = usageColor,
+                                                trackColor = colors.surfaceVariant,
+                                                height = 12.dp * settings.quotaTextSize.scale,
+                                            )
+                                        }
+                                        Text(allowance.widgetSummary(now, settings), style = MaterialTheme.typography.bodySmall.scaleQuotaText(settings))
+                                    }
+                                }
+                                Text(
+                                    reading.updatedText(now, state.settings.refreshIntervalMinutes),
+                                    color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        items(state.widgetOrder.size, key = { state.widgetOrder[it].name }) { index ->
+            val provider = state.widgetOrder[index]
+            SettingsCard {
+                Toggle(
+                    provider.label, null, provider in state.widgetProviders,
+                    leadingContent = { ProviderMark(provider) },
+                ) { model.setWidgetProvider(provider, it) }
+                if (!state.reading(provider)?.allowances.isNullOrEmpty()) {
+                    PreviewWindowToggles(state, model, provider, widget = true)
+                }
+            }
+        }
+    }
+    if (reorder) {
+        ProviderOrderDialog("Widget provider order", state.widgetOrder, { reorder = false }) { order ->
+            model.setProviderOrder(ProviderOrderTarget.WIDGET, order)
+        }
+    }
+}
+
+@Composable
+internal fun PreferencesScreen(state: MonitorState, model: MonitorViewModel, appVersion: String) {
+    val settings = state.settings
+    val context = LocalContext.current
+    var showLicenses by rememberSaveable { mutableStateOf(false) }
+
+    SettingsList {
+        item { SectionTitle("Settings") }
+        item {
+            SettingsCard {
+                Text("Appearance", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Theme",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ConnectedChoices(ThemeMode.entries, settings.themeMode, ThemeMode::label) { mode ->
+                    model.updateSettings { it.copy(themeMode = mode) }
+                }
+                if (Build.VERSION.SDK_INT >= 31) {
+                    HorizontalDivider(
+                        Modifier.padding(vertical = MdSpacing.xxs),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    Toggle(
+                        label = "Dynamic color",
+                        description = "Adapt surface and accent colors to your wallpaper.",
+                        checked = settings.dynamicColor,
+                    ) { enabled -> model.updateSettings { it.copy(dynamicColor = enabled) } }
+                }
+            }
+        }
+        item {
+            SettingsCard {
+                Text("Quota display", style = MaterialTheme.typography.titleLarge)
+                Text("Applies to the app and home screen widget.", style = MaterialTheme.typography.bodyMedium)
+                DisplayChoice("App progress bar", settings.appProgressStyle, ProgressBarStyle.entries, ProgressBarStyle::label) { style ->
+                    model.updateSettings { it.copy(appProgressStyle = style) }
+                }
+                DisplayChoice("Text size", settings.quotaTextSize, QuotaTextSize.entries, QuotaTextSize::label) { size ->
+                    model.updateSettings { it.copy(quotaTextSize = size) }
+                }
+                DisplayChoice("Date format", settings.quotaDateFormat, QuotaDateFormat.entries, QuotaDateFormat::label) { format ->
+                    model.updateSettings { it.copy(quotaDateFormat = format) }
+                }
+                DisplayChoice("Show quota as", settings.quotaValueMode, QuotaValueMode.entries, QuotaValueMode::label) { mode ->
+                    model.updateSettings { it.copy(quotaValueMode = mode) }
+                }
+            }
+        }
+        item {
+            SettingsCard {
+                Text("Monitoring & alerts", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Background refresh interval",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ConnectedChoices(
+                    choices = listOf(15, 30, 60), selected = settings.refreshIntervalMinutes,
+                    label = { if (it == 60) "1 hour" else "$it min" },
+                ) { minutes ->
+                    model.updateSettings { it.copy(refreshIntervalMinutes = minutes) }
+                }
+                Spacer(Modifier.height(MdSpacing.xxs))
+                Text(
+                    "Low-quota threshold",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ConnectedChoices(listOf(10, 20, 30), settings.lowQuotaThresholdPercent, { "$it%" }) { percent ->
+                    model.updateSettings { it.copy(lowQuotaThresholdPercent = percent) }
+                }
+                HorizontalDivider(
+                    Modifier.padding(vertical = MdSpacing.xxs),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Toggle(
+                    label = "Demo mode",
+                    description = "Preview sample readings in the app and widget.",
+                    checked = state.demo,
+                ) { model.setDemo(it) }
+            }
+        }
+        item {
+            SettingsCard {
+                Text("About", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "${stringResource(R.string.app_name)} · v$appVersion",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { showLicenses = true }) {
+                    Text("Icon licenses")
+                }
+            }
+        }
+    }
+
+    if (showLicenses) {
+        val licenseText = remember(context) {
+            runCatching {
+                context.assets.open("licenses/lobe-icons.txt").bufferedReader().use { it.readText() }
+            }.getOrElse { "Lobe Icons — MIT License" }
+        }
+        AlertDialog(
+            onDismissRequest = { showLicenses = false },
+            title = { Text("Third-party icon licenses") },
+            text = {
+                Text(
+                    licenseText,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { showLicenses = false }) { Text("Close") } },
+        )
+    }
+}
+
+@Composable
+private fun <T> ConnectedChoices(
+    choices: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        choices.forEachIndexed { index, choice ->
+            val checked = choice == selected
+            FilledTonalToggleButton(
+                checked = checked,
+                onCheckedChange = {
+                    if (!checked) {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onSelect(choice)
+                    }
+                },
+                modifier = Modifier.weight(1f).semantics {
+                    this.selected = checked
+                    role = Role.RadioButton
+                },
+                shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    choices.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                contentPadding = PaddingValues(horizontal = MdSpacing.xs, vertical = MdSpacing.xxs),
+            ) { Text(label(choice)) }
+        }
+    }
+}
+
+@Composable
+private fun <T> DisplayChoice(title: String, selected: T, choices: List<T>, label: (T) -> String, onSelect: (T) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    Box {
+        ListItem(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth().semantics {
+                stateDescription = if (expanded) "Expanded" else "Collapsed"
+            },
+            supportingContent = { Text(label(selected)) },
+            trailingContent = { Chevron() },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        ) { Text(title) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            choices.forEachIndexed { index, choice ->
+                SelectableDropdownMenuItem(
+                    selected = choice == selected,
+                    text = { Text(label(choice)) },
+                    shapes = MenuDefaults.itemShape(index, choices.size),
+                    onClick = {
+                        expanded = false
+                        if (choice != selected) {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onSelect(choice)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewWindowToggles(state: MonitorState, model: MonitorViewModel, provider: Provider, widget: Boolean) {
+    val allowances = state.reading(provider)?.allowances.orEmpty()
+    val selected = state.previews(provider, widget).map { it.id }.toSet()
+    Text(if (widget) "Widget windows" else "Home windows", style = MaterialTheme.typography.titleMedium)
+    Text("Choose at least one window.", style = MaterialTheme.typography.bodySmall)
+    allowances.forEach { allowance ->
+        val checked = allowance.id in selected
+        Toggle(allowance.displayLabel(), null, checked, enabled = !checked || selected.size > 1) { enabled ->
+            val updated = if (enabled) selected + allowance.id else selected - allowance.id
+            if (updated.isNotEmpty()) model.setPreviewWindows(provider, widget, updated)
+        }
+    }
+}
+
+@Composable
+private fun ProviderOrderDialog(
+    title: String,
+    order: List<Provider>,
+    onClose: () -> Unit,
+    onSave: (List<Provider>) -> Unit,
+) {
+    var current by remember { mutableStateOf(order) }
+    val haptics by rememberUpdatedState(LocalHapticFeedback.current)
+    val view = LocalView.current
+    val rowSpacing = MdSpacing.xxs
+    fun move(provider: Provider, to: Int) {
+        val from = current.indexOf(provider)
+        if (from < 0 || to !in current.indices || from == to) return
+        current = current.toMutableList().apply { add(to, removeAt(from)) }
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(rowSpacing)) {
+                Text("Drag a handle to reorder providers.", style = MaterialTheme.typography.bodyMedium)
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val rowHeight = 56.dp * density.fontScale.coerceAtLeast(1f)
+                val step = with(density) { (rowHeight + rowSpacing).toPx() }
+                current.forEachIndexed { index, provider ->
+                    key(provider) {
+                        var dragging by remember { mutableStateOf(false) }
+                        var dragOffset by remember { mutableFloatStateOf(0f) }
+                        val target = index * step
+                        val position by animateFloatAsState(
+                            target + dragOffset,
+                            if (dragging) snap() else MaterialTheme.motionScheme.defaultSpatialSpec(),
+                            label = "Provider position",
+                        )
+                        val lift by animateFloatAsState(
+                            if (dragging) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "Lift",
+                        )
+                        val surface = MaterialTheme.colorScheme.secondaryContainer
+                        Row(
+                            Modifier.fillMaxWidth().height(rowHeight).zIndex(lift)
+                                .graphicsLayer {
+                                    translationY = if (dragging) dragOffset else position - target
+                                    scaleX = 1f + lift * .025f
+                                    scaleY = scaleX
+                                }
+                                .background(surface.copy(alpha = lift.coerceIn(0f, 1f)), MaterialTheme.shapes.medium),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.size(48.dp).semantics { contentDescription = "Drag ${provider.label} to reorder" }
+                                    .pointerInput(provider, view, step) {
+                                        var beforeDrag = emptyList<Provider>()
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                dragOffset = 0f
+                                                beforeDrag = current
+                                                dragging = true
+                                                ViewCompat.performHapticFeedback(view, HapticFeedbackConstantsCompat.DRAG_START)
+                                            },
+                                            onDragEnd = {
+                                                dragging = false
+                                                dragOffset = 0f
+                                                haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                                            },
+                                            onDragCancel = {
+                                                dragging = false
+                                                dragOffset = 0f
+                                                current = beforeDrag
+                                            },
+                                        ) { change, amount ->
+                                            change.consume()
+                                            val slot = current.indexOf(provider)
+                                            dragOffset = (dragOffset + amount.y).coerceIn(-slot * step, (current.lastIndex - slot) * step)
+                                            while (kotlin.math.abs(dragOffset) > step / 2) {
+                                                val direction = if (dragOffset > 0) 1 else -1
+                                                val from = current.indexOf(provider)
+                                                if (from + direction !in current.indices) { dragOffset = 0f; break }
+                                                move(provider, from + direction)
+                                                dragOffset -= direction * step
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val color = if (dragging) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                                Canvas(Modifier.size(20.dp)) {
+                                    for (line in 1..3) {
+                                        val y = size.height * line / 4
+                                        drawLine(color, Offset(size.width * .2f, y), Offset(size.width * .8f, y), 2.dp.toPx(), StrokeCap.Round)
+                                    }
+                                }
+                            }
+                            ProviderName(provider, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            OrderButton(provider, earlier = true, enabled = index > 0) { move(provider, index - 1) }
+                            OrderButton(provider, earlier = false, enabled = index < current.lastIndex) { move(provider, index + 1) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { onSave(current); onClose() }) { Text("Done") } },
+        dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onClose) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun OrderButton(provider: Provider, earlier: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val direction = if (earlier) "up" else "down"
+    IconButton(
+        shapes = IconButtonDefaults.shapes(),
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.semantics { contentDescription = "Move ${provider.label} $direction" },
+    ) {
+        Chevron(Modifier.graphicsLayer { rotationZ = if (earlier) 180f else 0f })
+    }
+}
+
+@Composable
+private fun Chevron(modifier: Modifier = Modifier) {
+    val color = LocalContentColor.current
+    Canvas(modifier.size(20.dp)) {
+        val tip = Offset(size.width / 2, size.height * .67f)
+        val end = size.height * .33f
+        drawLine(color, Offset(size.width * .18f, end), tip, 2.dp.toPx(), StrokeCap.Round)
+        drawLine(color, tip, Offset(size.width * .82f, end), 2.dp.toPx(), StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+@Composable
+private fun Toggle(
+    label: String,
+    description: String?,
+    checked: Boolean,
+    leadingContent: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    ListItem(
+        checked = checked,
+        onCheckedChange = { value ->
+            haptics.performHapticFeedback(if (value) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+            onChange(value)
+        },
+        modifier = Modifier.fillMaxWidth().semantics { role = Role.Switch },
+        enabled = enabled,
+        leadingContent = leadingContent,
+        supportingContent = description?.let { { Text(it) } },
+        trailingContent = { Switch(checked, onCheckedChange = null, enabled = enabled) },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) { Text(label) }
+}
+
+@Composable
+private fun BatteryBarsWidgetPreview(state: MonitorState) {
+    val settings = state.settings
+    val colors = MaterialTheme.colorScheme
+    val providers = state.widgetOrder.filter {
+        it in state.widgetProviders && (state.demo || it in state.accounts)
+    }
+    if (providers.isEmpty()) {
+        Text("No provider readings")
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        providers.forEachIndexed { index, provider ->
+            val allowance = state.previews(provider, widget = true).firstOrNull()
+            val progress = allowance?.displayedFraction(settings.quotaValueMode)?.toFloat() ?: 0f
+            val (track, accent, contentColor) = when (allowance?.quotaStatus(settings.lowQuotaThresholdPercent)) {
+                QuotaStatus.LOW, QuotaStatus.EXHAUSTED -> Triple(colors.errorContainer, colors.error, colors.onErrorContainer)
+                else -> if (index == 0) {
+                    Triple(colors.primaryContainer, colors.primary, colors.onPrimaryContainer)
+                } else {
+                    Triple(colors.secondaryContainer, colors.secondary, colors.onSecondaryContainer)
+                }
+            }
+            val fill = lerp(track, accent, 0.35f)
+            Surface(color = track, contentColor = contentColor, shape = RoundedCornerShape(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).drawBehind {
+                        val filledWidth = size.width * progress.coerceIn(0f, 1f)
+                        val start = if (layoutDirection == LayoutDirection.Rtl) size.width - filledWidth else 0f
+                        val radius = 16.dp.toPx()
+                        if (filledWidth > 0f) {
+                            drawRoundRect(
+                                color = fill,
+                                topLeft = Offset(start, 0f),
+                                size = Size(filledWidth, size.height),
+                                cornerRadius = CornerRadius(radius.coerceAtMost(filledWidth / 2f), radius),
+                            )
+                        }
+                    }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(painterResource(provider.iconRes), null, Modifier.size(20.dp))
+                    Text(
+                        provider.label, Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        allowance?.valueText(settings.quotaValueMode) ?: "—",
+                        style = MaterialTheme.typography.titleMedium.scaleQuotaText(settings)
+                            .copy(fontFeatureSettings = "tnum"),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryWidgetPreview(
+    selected: List<Pair<Provider, me.nanova.quotaman.domain.Reading>>,
+    state: MonitorState,
+    now: Instant,
+) {
+    val settings = state.settings
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        selected.chunked(2).forEach { rowItems ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowItems.forEach { (provider, _) ->
+                    val allowance = state.previews(provider, widget = true).firstOrNull()
+                    val fraction = allowance?.displayedFraction(settings.quotaValueMode)?.toFloat()
+                    val status = allowance?.quotaStatus(settings.lowQuotaThresholdPercent)
+                    val accent = colorResource(provider.accentRes)
+                    val ringColor = when (status) {
+                        QuotaStatus.LOW, QuotaStatus.EXHAUSTED -> colors.error
+                        else -> accent
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        color = colors.surface,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            QuotaCircularProgress(
+                                progress = fraction ?: 0f,
+                                color = ringColor,
+                                trackColor = colors.surfaceVariant,
+                                size = 54.dp,
+                                strokeWidth = 5.dp,
+                                showPercent = false,
+                                centerContent = {
+                                    Icon(
+                                        painter = painterResource(provider.iconRes),
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                },
+                            )
+                            Text(
+                                allowance?.valueText(settings.quotaValueMode) ?: "—",
+                                style = MaterialTheme.typography.titleMedium.scaleQuotaText(settings)
+                                    .copy(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                provider.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            allowance?.let {
+                                Text(
+                                    it.resetText(now, settings.quotaDateFormat),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (rowItems.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}

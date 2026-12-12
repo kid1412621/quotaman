@@ -1,7 +1,7 @@
 plugins { id("com.android.library") }
 
 android {
-    namespace = "me.nanova.ai_quota.data"
+    namespace = "me.nanova.quotaman.data"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
