@@ -7,6 +7,23 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+class GeminiAccountTest {
+    private val gemini = WebSignIn(
+        startUrl = "https://gemini.google.com/usage",
+        cookieUrl = "https://gemini.google.com/usage",
+        finishHost = "gemini.google.com",
+        requiredCookiePrefix = "__Secure-1PSID",
+        acceptedCookiePrefixes = listOf("__Secure-1PSID"),
+    )
+
+    @Test fun remembersTheGoogleAccountChosenDuringSignIn() {
+        assertEquals("0", gemini.geminiAccountIndex("https://gemini.google.com/app"))
+        assertEquals("0", gemini.geminiAccountIndex("https://gemini.google.com/u/0/usage"))
+        assertEquals("2", gemini.geminiAccountIndex("https://gemini.google.com/u/2/app"))
+        assertNull(gemini.geminiAccountIndex("https://accounts.google.com/"))
+    }
+}
+
 class ReadingTest {
     private val now = Instant.parse("2026-12-07T04:00:00Z")
 
@@ -33,7 +50,7 @@ class ReadingTest {
     @Test fun restoresProviderOrderAndAppendsMissingProviders() {
         assertEquals(Provider.entries, parseProviderOrder(null))
         assertEquals(
-            listOf(Provider.GROK, Provider.COPILOT, Provider.CODEX, Provider.CLAUDE, Provider.ANTIGRAVITY),
+            listOf(Provider.GROK, Provider.COPILOT, Provider.CODEX, Provider.CLAUDE, Provider.GEMINI, Provider.ANTIGRAVITY),
             parseProviderOrder("GROK,unknown,COPILOT,GROK"),
         )
     }
@@ -119,5 +136,22 @@ class ReadingTest {
         assertEquals(ProgressBarStyle.CURLY, defaults.widgetProgressStyle)
         assertEquals(WidgetStyle.STANDARD, defaults.widgetStyle)
         assertEquals(BatteryWidgetLayout.CIRCLE, defaults.batteryWidgetLayout)
+    }
+
+    @Test fun keepsOnlyTheSessionCookiesNeededForRefresh() {
+        val signIn = WebSignIn(
+            startUrl = "https://chatgpt.com/",
+            cookieUrl = "https://chatgpt.com/",
+            finishHost = "chatgpt.com",
+            requiredCookiePrefix = "__Secure-next-auth.session-token",
+            acceptedCookiePrefixes = listOf("__Secure-next-auth.session-token", "cf_clearance"),
+        )
+        assertEquals(
+            "__Secure-next-auth.session-token.0=aaa; cf_clearance=bbb",
+            signIn.captureSession("__Secure-next-auth.session-token.0=aaa; theme=dark; cf_clearance=bbb"),
+        )
+        assertNull(signIn.captureSession("theme=dark"))
+        assertTrue(signIn.pageFinished("https://chatgpt.com/settings/usage"))
+        assertFalse(signIn.pageFinished("https://auth.openai.com/"))
     }
 }

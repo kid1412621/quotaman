@@ -21,27 +21,45 @@ import org.json.JSONException
 import org.json.JSONObject
 
 internal sealed interface FetchResult {
-    data class Success(val reading: Reading) : FetchResult
+    data class Success(val reading: Reading, val credential: StoredCredential? = null) : FetchResult
     data class Failed(val status: AccountStatus) : FetchResult
 }
+
+internal interface BrowserOAuthClient {
+    val available: Boolean
+    val callbackPath: String get() = "/auth/callback"
+    val browserInstructions: String
+        get() = "Approve access in the phone’s browser. This app continues when the provider returns."
+    fun challenge(redirectUri: String): OAuthChallenge
+    suspend fun exchange(verifier: String, state: String, callback: String, redirectUri: String): DeviceAuthorization
+    suspend fun renew(credential: StoredCredential): DeviceAuthorization
+}
+
+internal data class OAuthChallenge(
+    val verifier: String,
+    val state: String,
+    val authorizationUrl: String,
+    val redirectPrefix: String,
+)
 
 internal interface ProviderAdapter {
     val access: ProviderAccess
     val deviceAuth: DeviceAuth? get() = null
+    val browserOAuth: BrowserOAuthClient? get() = null
     suspend fun fetch(credential: StoredCredential): FetchResult
+    suspend fun renew(credential: StoredCredential): DeviceAuthorization? = null
 }
 
-internal fun providerAdapters(clock: Clock, githubClientId: String): Map<Provider, ProviderAdapter> = mapOf(
+internal fun providerAdapters(
+    clock: Clock,
+    githubClientId: String,
+    antigravityClientId: String,
+    antigravityClientSecret: String,
+): Map<Provider, ProviderAdapter> = mapOf(
     Provider.CODEX to CodexAdapter(clock),
-    Provider.CLAUDE to UnavailableAdapter(
-        "View session and weekly limits in Claude. Anthropic reserves Claude account sign-in for its own apps.",
-        "https://claude.ai/settings/usage",
-    ),
-    Provider.ANTIGRAVITY to UnavailableAdapter(
-        "View model-group quotas in Antigravity under Settings → Models, or run agy usage in the CLI.",
-        "https://antigravity.google/docs/cli/commands/usage/",
-        "View quota instructions",
-    ),
+    Provider.CLAUDE to ClaudeAdapter(clock),
+    Provider.GEMINI to GeminiAdapter(clock),
+    Provider.ANTIGRAVITY to AntigravityAdapter(clock, antigravityClientId, antigravityClientSecret),
     Provider.COPILOT to CopilotAdapter(clock, githubClientId),
     Provider.GROK to GrokAdapter(clock),
 )

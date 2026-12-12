@@ -7,8 +7,12 @@ import me.nanova.ai_quota.domain.AlertPreferences
 import me.nanova.ai_quota.domain.AppSettings
 import me.nanova.ai_quota.domain.BatteryWidgetLayout
 import me.nanova.ai_quota.domain.BrowserApproval
+import me.nanova.ai_quota.domain.BrowserCallback
 import me.nanova.ai_quota.domain.BrowserConnectResult
+import me.nanova.ai_quota.domain.BrowserSignIn
 import me.nanova.ai_quota.domain.ConnectionMethod
+import me.nanova.ai_quota.domain.captureSession
+import me.nanova.ai_quota.domain.geminiAccountIndex
 import me.nanova.ai_quota.domain.MonitorState
 import me.nanova.ai_quota.domain.ProgressBarStyle
 import me.nanova.ai_quota.domain.Provider
@@ -26,20 +30,31 @@ import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
-class AndroidQuotaRepository(context: Context, private val clock: Clock, githubClientId: String) : QuotaRepository {
+class AndroidQuotaRepository(
+    context: Context,
+    private val clock: Clock,
+    githubClientId: String,
+    antigravityClientId: String = "",
+    antigravityClientSecret: String = "",
+) : QuotaRepository {
     private val preferences = context.getSharedPreferences("quota_monitor", Context.MODE_PRIVATE)
     private val accounts = AccountStore(preferences)
-    private val adapters = providerAdapters(clock, githubClientId)
+    private val adapters = providerAdapters(clock, githubClientId, antigravityClientId, antigravityClientSecret)
     private val locks = Provider.entries.associateWith { Mutex() }
     private val orderLock = Mutex()
+    private val pendingOAuth = mutableMapOf<Provider, PendingOAuth>()
+    private val loopbacks = mutableMapOf<Provider, LoopbackCallback>()
+    private val browserSignInEpoch = AtomicLong()
     // Each entry is accessed only while holding that provider's lock.
     private val connectionAttempts = Provider.entries.associateWith { 0L }.toMutableMap()
 
@@ -149,6 +164,116 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
         }
     }
 
+    override suspend fun connectWithWebSession(provider: Provider, sessionCookie: String, pageUrl: String): AccountStatus =
+        withContext(Dispatchers.IO) {
+            val signIn = adapters.getValue(provider).access.webSignIn
+                ?: return@withContext AccountStatus.METRICS_UNAVAILABLE
+            val header = signIn.captureSession(sessionCookie) ?: return@withContext AccountStatus.SIGN_IN_EXPIRED
+            val attempt = beginConnection(provider)
+            saveConnection(
+                provider,
+                attempt,
+                ConnectionMethod.WEB_SESSION,
+                StoredCredential(
+                    accessToken = "",
+                    sessionCookie = header,
+                    accountId = signIn.geminiAccountIndex(pageUrl),
+                ),
+            )
+        }
+
+    override fun invalidateBrowserSignIns(): Long = browserSignInEpoch.incrementAndGet()
+
+    override suspend fun startBrowserSignIn(provider: Provider): BrowserSignIn? {
+        val oauth = adapters.getValue(provider).browserOAuth?.takeIf { it.available } ?: return null
+        val epoch = browserSignInEpoch.incrementAndGet()
+        val loopback = LoopbackCallback.open(oauth.callbackPath)
+        try {
+            val attempt = beginConnection(provider)
+            val challenge = oauth.challenge(loopback.redirectUri)
+            loopback.expectedState = challenge.state
+            val published = locks.getValue(provider).withLock {
+                if (browserSignInEpoch.get() != epoch) {
+                    loopback.close()
+                    false
+                } else {
+                    loopbacks.remove(provider)?.close()
+                    loopbacks[provider] = loopback
+                    pendingOAuth[provider] = PendingOAuth(
+                        challenge.verifier,
+                        challenge.state,
+                        attempt,
+                        loopback.redirectUri,
+                        epoch,
+                    )
+                    true
+                }
+            }
+            if (!published) return null
+            return BrowserSignIn(
+                challenge.authorizationUrl,
+                oauth.browserInstructions,
+                loopback.redirectUri,
+            )
+        } catch (error: Throwable) {
+            loopback.close()
+            locks.getValue(provider).withLock {
+                if (pendingOAuth[provider]?.epoch == epoch) {
+                    pendingOAuth.remove(provider)
+                    loopbacks.remove(provider)
+                }
+            }
+            throw error
+        }
+    }
+
+    override suspend fun awaitBrowserCallback(provider: Provider): BrowserCallback {
+        val loopback = locks.getValue(provider).withLock { loopbacks[provider] } ?: return BrowserCallback.Closed
+        return withContext(Dispatchers.IO) {
+            coroutineContext.job.invokeOnCompletion { error ->
+                if (error != null) loopback.close()
+            }
+            loopback.await()
+        }
+    }
+
+    override suspend fun finishBrowserSignIn(
+        provider: Provider,
+        callback: String,
+        method: ConnectionMethod,
+    ): BrowserConnectResult {
+        val oauth = adapters.getValue(provider).browserOAuth ?: return BrowserConnectResult.Failure.UNAVAILABLE
+        val pending = locks.getValue(provider).withLock {
+            loopbacks.remove(provider)?.close()
+            val current = pendingOAuth[provider] ?: return BrowserConnectResult.Failure.EXPIRED
+            if (current.attempt != connectionAttempts.getValue(provider)) {
+                pendingOAuth.remove(provider)
+                return BrowserConnectResult.Failure.EXPIRED
+            }
+            current
+        }
+        return when (val authorization = oauth.exchange(pending.verifier, pending.state, callback, pending.redirectUri)) {
+            is DeviceAuthorization.Rejected -> authorization.reason
+            is DeviceAuthorization.Authorized -> withContext(Dispatchers.IO) {
+                locks.getValue(provider).withLock { pendingOAuth.remove(provider) }
+                BrowserConnectResult.Completed(
+                    saveConnection(provider, pending.attempt, method, authorization.credential)
+                )
+            }
+        }
+    }
+
+    override suspend fun cancelBrowserSignIn(startedBefore: Long) {
+        Provider.entries.forEach { provider ->
+            locks.getValue(provider).withLock {
+                val pending = pendingOAuth[provider] ?: return@withLock
+                if (pending.epoch >= startedBefore) return@withLock
+                pendingOAuth.remove(provider)
+                loopbacks.remove(provider)?.close()
+            }
+        }
+    }
+
     private suspend fun beginConnection(provider: Provider): Long = locks.getValue(provider).withLock {
         val attempt = connectionAttempts.getValue(provider) + 1
         connectionAttempts[provider] = attempt
@@ -166,7 +291,8 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
             when (val result = adapters.getValue(provider).fetch(credential)) {
                 is FetchResult.Failed -> result.status
                 is FetchResult.Success -> {
-                    val encrypted = accounts.encrypt(provider, credential) ?: return@withLock AccountStatus.REFRESH_FAILED
+                    val saved = result.credential ?: credential
+                    val encrypted = accounts.encrypt(provider, saved) ?: return@withLock AccountStatus.REFRESH_FAILED
                     coroutineContext.ensureActive()
                     val account = Account(AccountStatus.CONNECTED, result.reading, method)
                     if (!accounts.writeAccount(provider, account, encrypted)) return@withLock AccountStatus.REFRESH_FAILED
@@ -182,11 +308,14 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
             val credential = accounts.credential(provider)
             val result = if (credential == null) FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
             else refreshWithCredential(provider, previous, credential)
+            val replacement = (result as? FetchResult.Success)?.credential
+            val encrypted = replacement?.let { accounts.encrypt(provider, it) }
+            if (replacement != null && encrypted == null) return@withLock
             val account = when (result) {
                 is FetchResult.Success -> previous.copy(status = AccountStatus.CONNECTED, reading = result.reading)
                 is FetchResult.Failed -> previous.copy(status = result.status)
             }
-            if (accounts.writeAccount(provider, account)) {
+            if (accounts.writeAccount(provider, account, encrypted)) {
                 mutableState.update { it.copy(accounts = it.accounts + (provider to account)) }
             }
         }
@@ -196,37 +325,55 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
         provider: Provider, account: Account, credential: StoredCredential,
     ): FetchResult {
         val adapter = adapters.getValue(provider)
-        val expired = credential.expiresAt?.let { it <= clock.instant().plusSeconds(60) } == true
-        val result = if (expired) FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
-        else adapter.fetch(credential)
-        if (result !is FetchResult.Failed || result.status != AccountStatus.SIGN_IN_EXPIRED) return result
-
-        if (credential.refreshToken == null) return result
-        val auth = adapter.deviceAuth ?: return result
-        // Once GitHub rotates a token, the previous refresh token cannot be used again.
-        val renewed = withContext(NonCancellable) {
-            val authorization = auth.renew(credential)
-            if (authorization is DeviceAuthorization.Authorized) {
-                val encrypted = accounts.encrypt(provider, authorization.credential)
-                if (encrypted == null || !accounts.writeAccount(provider, account, encrypted)) {
-                    return@withContext DeviceAuthorization.Rejected(BrowserConnectResult.Failure.NETWORK)
-                }
+        val expired = credential.expiresAt?.let { it <= clock.instant().plusSeconds(60) } == true &&
+            credential.sessionCookie == null
+        var current = credential
+        if (expired) {
+            current = when (val renewed = renewCredential(provider, account, adapter, current)) {
+                is DeviceAuthorization.Authorized -> renewed.credential
+                is DeviceAuthorization.Rejected -> return FetchResult.Failed(
+                    if (renewed.reason == BrowserConnectResult.Failure.NETWORK) AccountStatus.REFRESH_FAILED
+                    else AccountStatus.SIGN_IN_EXPIRED
+                )
+                null -> return FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
             }
-            authorization
         }
-        return when (renewed) {
+        val result = adapter.fetch(current)
+        if (result !is FetchResult.Failed || result.status != AccountStatus.SIGN_IN_EXPIRED) return result
+        if (current.refreshToken == null) return result
+        return when (val renewed = renewCredential(provider, account, adapter, current)) {
+            is DeviceAuthorization.Authorized -> adapter.fetch(renewed.credential)
             is DeviceAuthorization.Rejected -> FetchResult.Failed(
                 if (renewed.reason == BrowserConnectResult.Failure.NETWORK) AccountStatus.REFRESH_FAILED
                 else AccountStatus.SIGN_IN_EXPIRED
             )
-            is DeviceAuthorization.Authorized -> adapter.fetch(renewed.credential)
+            null -> result
         }
+    }
+
+    private suspend fun renewCredential(
+        provider: Provider,
+        account: Account,
+        adapter: ProviderAdapter,
+        credential: StoredCredential,
+    ): DeviceAuthorization? = withContext(NonCancellable) {
+        // A rotated refresh token cannot be used again, so the replacement is stored before returning.
+        val authorization = adapter.renew(credential) ?: adapter.deviceAuth?.renew(credential) ?: return@withContext null
+        if (authorization is DeviceAuthorization.Authorized) {
+            val encrypted = accounts.encrypt(provider, authorization.credential)
+            if (encrypted == null || !accounts.writeAccount(provider, account, encrypted)) {
+                return@withContext DeviceAuthorization.Rejected(BrowserConnectResult.Failure.NETWORK)
+            }
+        }
+        authorization
     }
 
     override suspend fun disconnect(provider: Provider): Unit = withContext(Dispatchers.IO) {
         locks.getValue(provider).withLock {
             check(accounts.delete(provider)) { "Could not remove local account" }
             connectionAttempts[provider] = connectionAttempts.getValue(provider) + 1
+            pendingOAuth.remove(provider)
+            loopbacks.remove(provider)?.close()
             mutableState.update {
                 it.copy(
                     accounts = it.accounts - provider,
@@ -302,3 +449,11 @@ class AndroidQuotaRepository(context: Context, private val clock: Clock, githubC
         mutableState.update { it.copy(settings = settings) }
     }
 }
+
+private data class PendingOAuth(
+    val verifier: String,
+    val state: String,
+    val attempt: Long,
+    val redirectUri: String,
+    val epoch: Long,
+)

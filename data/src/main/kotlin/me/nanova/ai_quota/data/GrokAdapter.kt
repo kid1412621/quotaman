@@ -32,7 +32,7 @@ internal class GrokAdapter(private val clock: Clock) : ProviderAdapter {
         url = "https://grok.com/?_s=usage",
         linkLabel = "Open Grok usage",
         methods = listOf(
-            ConnectionOption(ConnectionMethod.DEVICE_CODE, "Approve access with your Grok account.", experimental = true),
+            ConnectionOption(ConnectionMethod.DEVICE_CODE, "Approve access with your Grok account."),
         ),
     )
 

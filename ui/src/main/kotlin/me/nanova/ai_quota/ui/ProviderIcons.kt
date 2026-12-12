@@ -25,6 +25,7 @@ val Provider.iconRes: Int
     get() = when (this) {
         Provider.CODEX -> R.drawable.ic_provider_codex
         Provider.CLAUDE -> R.drawable.ic_provider_claude_code
+        Provider.GEMINI -> R.drawable.ic_provider_gemini
         Provider.ANTIGRAVITY -> R.drawable.ic_provider_antigravity
         Provider.COPILOT -> R.drawable.ic_provider_github_copilot
         Provider.GROK -> R.drawable.ic_provider_grok_build
@@ -35,6 +36,7 @@ val Provider.accentRes: Int
     get() = when (this) {
         Provider.CODEX -> R.color.provider_codex_accent
         Provider.CLAUDE -> R.color.provider_claude_accent
+        Provider.GEMINI -> R.color.provider_gemini_accent
         Provider.ANTIGRAVITY -> R.color.provider_antigravity_accent
         Provider.COPILOT -> R.color.provider_copilot_accent
         Provider.GROK -> R.color.provider_grok_build_accent

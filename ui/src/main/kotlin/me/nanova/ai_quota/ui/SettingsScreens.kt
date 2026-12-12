@@ -90,24 +90,28 @@ internal fun AccountsScreen(
 ) {
     val connectionError by model.connectionError.collectAsStateWithLifecycle()
     val approval by model.browserApproval.collectAsStateWithLifecycle()
+    val browserSignIn by model.browserSignIn.collectAsStateWithLifecycle()
     val connectedProvider by model.connectedProvider.collectAsStateWithLifecycle()
     var connectProvider by rememberSaveable { mutableStateOf<Provider?>(null) }
+    var webProvider by rememberSaveable { mutableStateOf<Provider?>(null) }
     var managingConnection by rememberSaveable { mutableStateOf(false) }
     var connectionMethod by rememberSaveable { mutableStateOf<ConnectionMethod?>(null) }
+    var openedBrowser by rememberSaveable { mutableStateOf(false) }
     var reorder by rememberSaveable { mutableStateOf(false) }
     var disconnectProvider by remember { mutableStateOf<Provider?>(null) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(connectedProvider) {
-        if (connectedProvider != null && connectedProvider == connectProvider) {
+        if (connectedProvider != null && (connectedProvider == connectProvider || connectedProvider == webProvider)) {
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             connectProvider = null
+            webProvider = null
             model.clearConnectionFeedback()
         }
     }
     LaunchedEffect(connectionError) {
-        if (connectionError != null && connectProvider != null) {
+        if (connectionError != null && (connectProvider != null || webProvider != null)) {
             haptics.performHapticFeedback(HapticFeedbackType.Reject)
         }
     }
@@ -189,8 +193,14 @@ internal fun AccountsScreen(
             dateFormat = state.settings.quotaDateFormat,
             onClose = { connectProvider = null },
             onChoose = { method ->
-                connectionMethod = method
-                if (method == ConnectionMethod.DEVICE_CODE) model.connectWithDeviceCode(provider)
+                if (method == ConnectionMethod.WEB_SESSION) {
+                    connectProvider = null
+                    webProvider = provider
+                } else {
+                    connectionMethod = method
+                    openedBrowser = false
+                    if (method == ConnectionMethod.DEVICE_CODE) model.connectWithDeviceCode(provider)
+                }
             },
             onSwitch = { managingConnection = false },
             onOpenUsage = { openUrl(providerAccess.url) },
@@ -203,6 +213,18 @@ internal fun AccountsScreen(
     connectProvider?.takeIf { connectionMethod != null }?.let { provider ->
         val providerAccess = access.getValue(provider)
         val manualEntry = connectionMethod == ConnectionMethod.PERSONAL_ACCESS_TOKEN
+        val browserSignInMethod = connectionMethod == ConnectionMethod.BROWSER_OAUTH
+        val browserCode = rememberSaveable(provider) { mutableStateOf("") }
+        LaunchedEffect(provider, browserSignInMethod) {
+            if (browserSignInMethod && browserSignIn == null) model.startBrowserSignIn(provider)
+        }
+        LaunchedEffect(browserSignIn?.authorizationUrl) {
+            val url = browserSignIn?.authorizationUrl ?: return@LaunchedEffect
+            if (!openedBrowser) {
+                openedBrowser = true
+                openApprovalUrl(url)
+            }
+        }
         val prompt = providerAccess.credential
         val credential = remember(provider) { TextFieldState() }
         val close = {
@@ -234,6 +256,28 @@ internal fun AccountsScreen(
                             textObfuscationMode = TextObfuscationMode.Hidden,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         )
+                    } else if (browserSignInMethod) {
+                        Text(browserSignIn?.instructions ?: "Waiting for the provider to return to this app.")
+                        OutlinedTextField(
+                            value = browserCode.value,
+                            onValueChange = { browserCode.value = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !connecting,
+                            label = { Text("Sign-in code") },
+                            singleLine = true,
+                        )
+                        TextButton(
+                            shapes = ButtonDefaults.shapes(),
+                            enabled = !connecting && (browserSignIn != null || connectionError != null),
+                            onClick = {
+                                if (connectionError != null) {
+                                    openedBrowser = false
+                                    model.startBrowserSignIn(provider)
+                                } else {
+                                    browserSignIn?.let { openApprovalUrl(it.authorizationUrl) }
+                                }
+                            },
+                        ) { Text(if (connectionError != null) "Start sign-in again" else "Open the sign-in page again") }
                     } else {
                         when {
                             code != null -> {
@@ -271,6 +315,11 @@ internal fun AccountsScreen(
                         enabled = credential.text.isNotBlank() && !connecting,
                         onClick = { model.connect(provider, credential.text.toString()) },
                     ) { Text(action) }
+                    browserSignInMethod -> Button(
+                        shapes = ButtonDefaults.shapes(),
+                        enabled = browserCode.value.isNotBlank() && !connecting,
+                        onClick = { model.finishBrowserSignIn(provider, browserCode.value) },
+                    ) { Text(action) }
                     code != null -> Button(shapes = ButtonDefaults.shapes(), onClick = {
                         scope.launch {
                             clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("${code.siteName} approval code", code.code)))
@@ -287,7 +336,7 @@ internal fun AccountsScreen(
         AlertDialog(
             onDismissRequest = { disconnectProvider = null },
             title = { Text("Disconnect ${provider.label}?") },
-            text = { Text("This removes the local token and cached readings and cancels this provider’s alerts.") },
+            text = { Text("This removes the saved sign-in and cached readings and cancels this provider’s alerts.") },
             confirmButton = {
                 Button(
                     shapes = ButtonDefaults.shapes(),
@@ -304,6 +353,36 @@ internal fun AccountsScreen(
             },
             dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { disconnectProvider = null }) { Text("Cancel") } },
         )
+    }
+    webProvider?.let { provider ->
+        val signIn = access.getValue(provider).webSignIn
+        val cancelWeb = {
+            model.cancelConnection()
+            webProvider = null
+        }
+        LaunchedEffect(provider) {
+            if (signIn == null && browserSignIn == null) {
+                model.startBrowserSignIn(provider, ConnectionMethod.WEB_SESSION)
+            }
+        }
+        if (signIn != null) {
+            SessionSignIn(
+                provider = provider,
+                signIn = signIn,
+                connecting = connecting,
+                error = connectionError,
+                onCaptured = { cookie, pageUrl -> model.connectWithWebSession(provider, cookie, pageUrl) },
+                onCancel = cancelWeb,
+            )
+        } else {
+            OAuthWebSignIn(
+                provider = provider,
+                authorizationUrl = browserSignIn?.authorizationUrl,
+                connecting = connecting,
+                error = connectionError,
+                onCancel = cancelWeb,
+            )
+        }
     }
 }
 
