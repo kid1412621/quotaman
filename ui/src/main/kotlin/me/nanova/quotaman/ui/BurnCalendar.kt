@@ -4,11 +4,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -34,6 +36,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import me.nanova.quotaman.domain.*
 import me.nanova.quotaman.ui.theme.MdSpacing
 import java.time.LocalDate
@@ -394,6 +397,13 @@ private fun BillingHistory(periods: List<BillingPeriodUsage>) {
     }
 }
 
+internal fun IntSize.burnDayAt(point: Offset, last: Int): Int? {
+    if (point.x < 0 || point.x >= width || point.y < 0 || point.y >= height) return null
+    val week = (point.x * 13 / width).toInt()
+    val weekday = (point.y * 7 / height).toInt()
+    return (week * 7 + weekday).takeIf { it <= last }
+}
+
 @Composable
 private fun ColumnScope.BurnChart(
     provider: Provider?,
@@ -443,10 +453,6 @@ private fun ColumnScope.BurnChart(
             AnimatedContent(summary, label = "Daily usage") {
                 Text(it, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             }
-            if (source != null) {
-                Text(source, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
-                    textAlign = TextAlign.Center)
-            }
         }
         IconButton({ select(position + 1) }, enabled = position < last, modifier = Modifier.semantics { contentDescription = "Next day" }) {
             QuotaIcon("Next")
@@ -454,17 +460,12 @@ private fun ColumnScope.BurnChart(
     }
     val palette = listOf(colors.surfaceContainerHighest) +
         (1..4).map { lerp(colors.primaryContainer, colors.primary, it / 4f) }
-    val x by animateFloatAsState((position / 7).toFloat(), MaterialTheme.motionScheme.fastSpatialSpec(), label = "Week")
-    val y by animateFloatAsState((position % 7).toFloat(), MaterialTheme.motionScheme.fastSpatialSpec(), label = "Weekday")
+    var draggedDay by remember(start, window.key) { mutableStateOf<Int?>(null) }
+    val currentSelect by rememberUpdatedState(onSelect)
+    val motion = if (draggedDay != null) snap<Float>() else MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val x by animateFloatAsState((position / 7).toFloat(), motion, label = "Week")
+    val y by animateFloatAsState((position % 7).toFloat(), motion, label = "Weekday")
     val formatter = DateTimeFormatter.ofPattern("MMM d")
-    if (window.unit == "tokens" && values[position] == null) {
-        val latest = values.indexOfLast { it != null }
-        if (latest >= 0) {
-            TextButton(onClick = { select(latest) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Text("Latest tokens · ${start.plusDays(latest.toLong()).format(formatter)}")
-            }
-        }
-    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(start.format(formatter), style = MaterialTheme.typography.labelMedium)
         Text(if (window.key == dailyTokensBurnKey) "Daily tokens" else "13 weeks · Mon–Sun",
@@ -480,7 +481,29 @@ private fun ColumnScope.BurnChart(
         }
         .pointerInput(last, position) {
             detectTapGestures { point ->
-                select((point.x * 13 / size.width).toInt() * 7 + (point.y * 7 / size.height).toInt())
+                size.burnDayAt(point, last)?.let { select(it) }
+            }
+        }
+        .pointerInput(start, window.key, last, feedback) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { point ->
+                    val day = size.burnDayAt(point, last) ?: return@detectDragGesturesAfterLongPress
+                    draggedDay = day
+                    currentSelect(day)
+                    feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                },
+                onDragEnd = {
+                    if (draggedDay != null) feedback.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                    draggedDay = null
+                },
+                onDragCancel = { draggedDay = null },
+            ) { change, _ ->
+                val day = size.burnDayAt(change.position, last)
+                if (draggedDay != null && day != null && day != draggedDay) {
+                    draggedDay = day
+                    currentSelect(day)
+                    feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                }
             }
         }) {
         val step = size.width / 13
@@ -501,6 +524,20 @@ private fun ColumnScope.BurnChart(
         Text("Peak", style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.weight(1f))
         Text(if (quotaOnly.isEmpty()) "Outline = no data" else "• Quota only", style = MaterialTheme.typography.labelSmall)
+    }
+    // Keep optional details below the grid so they don't move the cells during a drag.
+    if (source != null) {
+        Text(source, modifier = Modifier.align(Alignment.CenterHorizontally),
+            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center)
+    }
+    if (window.unit == "tokens" && values[position] == null) {
+        val latest = values.indexOfLast { it != null }
+        if (latest >= 0) {
+            TextButton(onClick = { select(latest) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("Latest tokens · ${start.plusDays(latest.toLong()).format(formatter)}")
+            }
+        }
     }
     if (provider == null) {
         var expanded by rememberSaveable { mutableStateOf(false) }

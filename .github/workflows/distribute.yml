@@ -100,5 +100,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Quotaman adds daily burn history, a resizable calendar widget and animated provider reordering. Installs separately from AI Quota Monitor. Connect your accounts again. ($GITHUB_SHA)" \
+            --release-notes "Hold and drag across the Burn calendar to compare days with haptic feedback. Preview all three widgets in the Android widget picker. Copilot quotas now show percentages and a breakdown of used, remaining and total amounts. ($GITHUB_SHA)" \
             --non-interactive

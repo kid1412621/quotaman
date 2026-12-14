@@ -16,6 +16,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -245,24 +247,6 @@ fun MonitorScreen(
                     ) { route ->
                         val provider = Provider.entries.firstOrNull { it.name == route }
                         when {
-                            provider != null -> ProviderDetail(provider, state, now, viewModel, openUrl) {
-                                returnToQuota = provider
-                                openBurn(MonitorLink.Burn(provider))
-                            }
-                            route == "Burn" -> burnState.SaveableStateProvider("Burn") {
-                                val grokReview by viewModel.grokReview.collectAsStateWithLifecycle()
-                                BurnScreen(
-                                    state, now.atZone(ZoneId.systemDefault()).toLocalDate(),
-                                    request = burnRequest, onHandled = { burnRequest = null },
-                                    onAccounts = { navigate("Accounts") },
-                                    onGrokImport = viewModel::importGrokHistory,
-                                    grokReview = grokReview,
-                                    onGrokConfirm = viewModel::confirmGrokImport,
-                                    onGrokDismiss = viewModel::dismissGrokReview,
-                                    onForgetGrokLink = viewModel::forgetGrokCsvLink,
-                                    onGrokUsage = { openUrl(viewModel.access.getValue(Provider.GROK).url) },
-                                )
-                            }
                             route == "Accounts" -> AccountsScreen(
                                 state, viewModel.access, connecting, viewModel,
                                 openUrl, openApprovalUrl, requestNotifications,
@@ -272,6 +256,7 @@ fun MonitorScreen(
                             else -> {
                                 val pullState = rememberPullToRefreshState()
                                 PullToRefreshBox(
+                                    modifier = Modifier.fillMaxSize(),
                                     isRefreshing = refreshing,
                                     onRefresh = {
                                         haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
@@ -286,7 +271,27 @@ fun MonitorScreen(
                                         )
                                     },
                                 ) {
-                                    Dashboard(state, now, quotaGrid, viewModel, onDetail = { detail = it }, onAccounts = { navigate("Accounts") })
+                                    when {
+                                        provider != null -> ProviderDetail(provider, state, now, viewModel, openUrl) {
+                                            returnToQuota = provider
+                                            openBurn(MonitorLink.Burn(provider))
+                                        }
+                                        route == "Burn" -> burnState.SaveableStateProvider("Burn") {
+                                            val grokReview by viewModel.grokReview.collectAsStateWithLifecycle()
+                                            BurnScreen(
+                                                state, now.atZone(ZoneId.systemDefault()).toLocalDate(),
+                                                request = burnRequest, onHandled = { burnRequest = null },
+                                                onAccounts = { navigate("Accounts") },
+                                                onGrokImport = viewModel::importGrokHistory,
+                                                grokReview = grokReview,
+                                                onGrokConfirm = viewModel::confirmGrokImport,
+                                                onGrokDismiss = viewModel::dismissGrokReview,
+                                                onForgetGrokLink = viewModel::forgetGrokCsvLink,
+                                                onGrokUsage = { openUrl(viewModel.access.getValue(Provider.GROK).url) },
+                                            )
+                                        }
+                                        else -> Dashboard(state, now, quotaGrid, viewModel, onDetail = { detail = it }, onAccounts = { navigate("Accounts") })
+                                    }
                                 }
                             }
                         }
@@ -356,7 +361,8 @@ private fun Dashboard(
 
 @Composable
 internal fun EmptyAccounts(onAccounts: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(MdSpacing.md), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(MdSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle("Start tracking")
         Text("Connect an account to see its limits and daily burn, or turn on demo mode in Settings.")
         Button(onClick = onAccounts, shapes = ButtonDefaults.shapes()) { Text("Manage accounts") }
@@ -571,7 +577,7 @@ private fun AllowanceSummary(
             )
         }
         if (showBreakdown) {
-            allowance.quotaBreakdown(mode)?.let {
+            allowance.quotaBreakdown()?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium.scaleQuotaText(settings))
             }
         }
@@ -666,9 +672,6 @@ private fun ProviderDetail(
                 }
                 if (missing.isNotEmpty()) item {
                     SettingsCard {
-                        if (reading.allowances.any { it.id == "copilot_chat" }) {
-                            Text("Copilot Chat shows GitHub’s quota balance in units. This balance can include fractions.")
-                        }
                         Text("This refresh didn’t include ${missing.joinToString(" or ")}.")
                         TextButton(onClick = { openUrl(model.access.getValue(provider).url) }) { Text("Open GitHub billing") }
                     }
