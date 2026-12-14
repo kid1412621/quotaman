@@ -154,11 +154,128 @@ class CopilotHistoryTest {
         assertEquals(20.0, saved.dailyReports.getValue(dates.last()).values.getValue(tokens), 0.0)
     }
 
+    @Test fun freeUsageAndQuotaSurviveEmptyOrForbiddenBilling() = runBlocking {
+        for (denied in listOf(true, false)) {
+            val adapter = CopilotAdapter(clock, "") { path, _ ->
+                when {
+                    path == "/user" -> user
+                    path == "/copilot_internal/user" -> JSONObject("""{
+                        "access_type_sku":"free_limited_copilot","copilot_plan":"individual",
+                        "monthly_quotas":{"chat":50,"completions":2000},
+                        "limited_user_quotas":{"chat":0,"completions":1750},
+                        "limited_user_reset_date":"2026-03-12"}""")
+                    denied -> throw HttpFailure(403)
+                    else -> JSONObject("""{"usageItems":[]}""")
+                }
+            }
+            val reading = (adapter.fetch(credential) as FetchResult.Success).reading
+            assertEquals("Free", reading.subscriptionPlan)
+            assertEquals(QuotaStatus.EXHAUSTED, reading.primary!!.quotaStatus)
+            val completions = reading.allowances.single { it.unit == "completions" }
+            assertEquals(250.0, completions.used!!, 0.0)
+            assertEquals(1750.0, completions.left!!, 0.0)
+            assertEquals(Instant.parse("2026-03-12T00:00:00Z"), completions.resetsAt)
+        }
+    }
+
+    @Test fun freeCountersPreferSnapshotsAndRejectInvalidBalances() {
+        val snapshot = JSONObject("""{"quota_snapshots":{"chat":{"entitlement":50,"remaining":42}},
+            "monthly_quotas":{"chat":50,"completions":2000},
+            "limited_user_quotas":{"chat":25,"completions":2001}}""")
+        assertEquals(8.0, mergeCopilotQuota(emptyList(), snapshot, now).single().used!!, 0.0)
+        snapshot.remove("quota_snapshots")
+        snapshot.put("limited_user_reset_date", "2026-02-01")
+        assertTrue(mergeCopilotQuota(emptyList(), snapshot, now).isEmpty())
+    }
+
+    @Test fun summaryRecoversEmptyMonthlyAndDailyReportsWithoutNeedingSnapshotAccess() = runBlocking {
+        val adapter = CopilotAdapter(clock, "") { path, _ ->
+            when {
+                path == "/user" -> user
+                path == "/copilot_internal/user" -> throw HttpFailure(403)
+                "/ai_credit/" in path -> report(today).put("usageItems", JSONArray())
+                "/usage/summary" in path -> report(today).put("usageItems", JSONArray("""[
+                    {"product":"Copilot","sku":"copilot_ai_unit","unitType":"ai-units","grossQuantity":42},
+                    {"product":"Actions","unitType":"minutes","grossQuantity":300}
+                ]"""))
+                else -> error(path)
+            }
+        }
+        val result = adapter.fetch(credential) as FetchResult.Success
+        assertEquals(42.0, result.reading.primary!!.used!!, 0.0)
+        assertNull(result.reading.primary!!.capacity)
+        var daily: Map<String, Double>? = null
+        adapter.importHistory(credential, listOf(today)) { _, values -> daily = values; true }
+        assertEquals(mapOf(credits to 42.0), daily)
+    }
+
+    @Test fun premiumRequestsAndAccountQuotaUseTheSameWindow() = runBlocking {
+        val adapter = CopilotAdapter(clock, "") { path, _ ->
+            when {
+                path == "/user" -> user
+                path == "/copilot_internal/user" -> JSONObject("""{"copilot_plan":"individual",
+                    "quota_reset_date":"2026-04-01","quota_snapshots":{
+                    "premium_interactions":{"entitlement":300,"remaining":260},
+                    "chat":{"unlimited":true,"entitlement":500,"remaining":500}}}""")
+                "/premium_request/" in path -> JSONObject("""{"usageItems":[{"product":"Copilot",
+                    "sku":"Copilot Premium Request","unitType":"requests","grossQuantity":40}]}""")
+                else -> JSONObject("""{"usageItems":[]}""")
+            }
+        }
+        val reading = (adapter.fetch(credential) as FetchResult.Success).reading
+        val quota = reading.allowances.single()
+        assertEquals("requests", quota.unit)
+        assertEquals(260.0, quota.left!!, 0.0)
+        assertEquals(40.0, quota.used!!, 0.0)
+        assertEquals(Instant.parse("2026-04-01T00:00:00Z"), quota.resetsAt)
+    }
+
+    @Test fun ignoresContradictoryLegacyRequestQuotaAndRetriesOldEmptyCache() {
+        val usage = copilotAllowances(report(today), now)
+        val snapshot = JSONObject("""{"token_based_billing":true,"quota_snapshots":{
+            "premium_interactions":{"entitlement":1500,"remaining":1500,"percent_remaining":100}}}""")
+        assertEquals(usage, mergeCopilotQuota(usage, snapshot, now))
+        snapshot.getJSONObject("quota_snapshots").getJSONObject("premium_interactions").put("percent_remaining", 75)
+        val quota = mergeCopilotQuota(usage, snapshot, now).last()
+        assertEquals(.75, quota.fractionLeft!!, 0.0)
+        assertNull(quota.capacity)
+        val cache = JSONObject("""{"2026-03-01":{"checked":123,"values":{}}}""")
+        assertTrue(decodeDailyReports(cache).isEmpty())
+    }
+
+    @Test fun snapshotRecoversCreditUsageWhenBillingIsEmptyWithoutDoublingReportedCredits() {
+        val snapshot = JSONObject("""{"token_based_billing":true,"quota_snapshots":{
+            "premium_interactions":{"credits_used":24,"percent_remaining":70}}}""")
+        val recovered = mergeCopilotQuota(emptyList(), snapshot, now)
+        assertEquals(24.0, recovered.first().used!!, 0.0)
+        assertEquals(.70, recovered.last().fractionLeft!!, 0.0)
+        val billing = copilotAllowances(report(today), now)
+        val merged = mergeCopilotQuota(billing, snapshot, now)
+        assertEquals(5.0, merged.single { it.id == "total" }.used!!, 0.0)
+    }
+
+    @Test fun interruptedFallbackDoesNotCacheEmptyDay() = runBlocking {
+        val adapter = CopilotAdapter(clock, "") { path, _ ->
+            when {
+                path == "/user" -> user
+                "/ai_credit/" in path -> report(today).put("usageItems", JSONArray())
+                else -> throw HttpFailure(503)
+            }
+        }
+        try {
+            adapter.importHistory(credential, listOf(today)) { _, _ -> error("Unexpected save") }
+            fail("Expected a retryable failure")
+        } catch (failure: HttpFailure) {
+            assertEquals(503, failure.code)
+        }
+    }
+
     @Test fun emptyMonthStillAllowsHistoryAndIdentityChangesStopTheImport() = runBlocking {
         var dailyCalls = 0
         val adapter = CopilotAdapter(clock, "") { path, _ ->
             when {
                 path == "/user" -> user
+                path == "/copilot_internal/user" -> throw HttpFailure(404)
                 path.endsWith("month=3") -> JSONObject("""{"usageItems":[]}""")
                 else -> report(today.minusDays((dailyCalls++).toLong()))
             }

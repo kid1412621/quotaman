@@ -15,9 +15,14 @@ enum class CopilotMetric(val id: String, val dailyLabel: String, val monthlyLabe
     CREDITS("total", "AI credits", "AI credits reported this month", UsageKind.TOTAL),
     TOKENS("tokens", "Input + output tokens", "Input + output this month", UsageKind.TOTAL),
     BILLED("billed", "Billed AI credits", "Billed AI credits", UsageKind.ADDITIONAL),
-    DISCOUNTED("discounted", "Discounted AI credits", "Discounted AI credits", UsageKind.DISCOUNTED);
+    DISCOUNTED("discounted", "Discounted AI credits", "Discounted AI credits", UsageKind.DISCOUNTED),
+    REQUESTS("premium", "Premium requests", "Monthly premium requests", UsageKind.TOTAL);
 
-    val window get() = Allowance(id, dailyLabel, if (this == TOKENS) "tokens" else "AI credits", kind = kind)
+    val window get() = Allowance(id, dailyLabel, when (this) {
+        TOKENS -> "tokens"
+        REQUESTS -> "requests"
+        else -> "AI credits"
+    }, kind = kind)
 }
 
 // Provider-reported periods are distinct from daily changes measured by refreshes.

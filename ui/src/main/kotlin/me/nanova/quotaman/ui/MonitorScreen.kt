@@ -245,7 +245,7 @@ fun MonitorScreen(
                     ) { route ->
                         val provider = Provider.entries.firstOrNull { it.name == route }
                         when {
-                            provider != null -> ProviderDetail(provider, state, now, viewModel) {
+                            provider != null -> ProviderDetail(provider, state, now, viewModel, openUrl) {
                                 returnToQuota = provider
                                 openBurn(MonitorLink.Burn(provider))
                             }
@@ -584,6 +584,7 @@ private fun ProviderDetail(
     state: MonitorState,
     now: Instant,
     model: MonitorViewModel,
+    openUrl: (String) -> Unit,
     onBurn: () -> Unit,
 ) {
     val reading = state.reading(provider)
@@ -612,8 +613,8 @@ private fun ProviderDetail(
                     }
                     when {
                         provider == Provider.COPILOT && reading?.allowances?.isEmpty() == true -> {
-                            Text("No usage reported this month", style = MaterialTheme.typography.headlineMedium)
-                            Text("GitHub returned an empty personal billing report. Organization and enterprise usage is excluded. Check Burn for previous days.")
+                            Text("No personal usage available", style = MaterialTheme.typography.headlineMedium)
+                            Text("GitHub didn’t report personal AI credits or premium requests this month. Usage paid by an organization is excluded.")
                         }
                         reading?.primary == null -> Text("Usage unavailable", style = MaterialTheme.typography.headlineMedium)
                         reading.primary?.kind == UsageKind.INCLUDED ->
@@ -621,6 +622,10 @@ private fun ProviderDetail(
                         else -> Text("Reported usage", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                     }
                     reading?.primary?.let { AllowanceSummary(it, now, state.settings, highlight = true) }
+                    if (provider == Provider.COPILOT && !state.demo && reading?.primary?.fractionLeft == null) {
+                        Text("GitHub didn’t provide a remaining quota. Check Billing and licensing → AI usage on GitHub.")
+                        TextButton(onClick = { openUrl(model.access.getValue(provider).url) }) { Text("Open GitHub billing") }
+                    }
                     reading?.let {
                         Text(it.updatedText(now, interval), style = MaterialTheme.typography.bodyMedium)
                         if (dateFormat != QuotaDateFormat.RELATIVE) {

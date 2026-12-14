@@ -18,7 +18,7 @@ With multiple accounts, **Burn** opens with **Overall** above the individual cal
 
 Choose **Widget → Add daily burn widget** or find **Quotaman (Daily burn)** in the launcher. With multiple providers enabled, tap the name to switch between **Overall** and individual providers. Tap the metric to change it. Each copy remembers its own selection. Tap the chart to open that metric in **Burn**. The widget’s **Overall** includes only enabled providers, while the app’s **Overall** includes all monitored accounts.
 
-The Burn widget uses soft gray for missing days, a stronger gray for measured zero and four shades of green for activity relative to the visible peak.
+The Burn widget uses soft gray for missing days and a stronger gray for measured zero. Four activity levels use the account accent or the theme’s primary color for Overall. The strongest shade marks the visible peak range.
 
 Resizing changes the number of days shown while keeping the squares the same size. Short widgets read left to right, ending with today at the bottom right. Taller widgets show up to 13 Monday–Sunday columns. The abbreviation **pp** means percentage points.
 
@@ -36,7 +36,7 @@ Quotaman checks the sign-in ID, the [personal billing principal](https://github.
 
 If automatic matching fails, review the reason, masked IDs and dates. Continue only if you downloaded the file from the connected account. **Import once** applies to this file. To skip the prompt for future files from that same user, select **Remember this CSV ID** and **Link and import**. The app saves a hash of the pairing on this device. **Forget CSV account link** removes the pairing and retains your daily totals.
 
-For personally billed Copilot accounts, **Quota** shows monthly totals. **Burn** imports [GitHub daily usage](https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-a-user) in the background, starting with today and working back through 91 UTC dates. The initial import can make one billing request per day. Completed days are cached across restarts, including empty reports. After a quota refresh the app checks today again and revisits the two previous days once per UTC day for corrections.
+For personally billed Copilot accounts, **Quota** shows monthly totals. If the AI credit report is empty, Quotaman checks the [billing summary and premium request reports](https://docs.github.com/en/rest/billing/usage) in order. It uses the first usable report to avoid double counting. **Burn** imports daily usage in the background, starting with today and working back through 91 UTC dates. Empty days can require a second daily request. Completed days are cached across restarts. After a quota refresh the app checks today again and revisits the two previous days once per UTC day for corrections.
 
 **GitHub daily report** values take precedence over local observations for the same date and metric. Missing values leave cached data intact. An empty report alone does not establish zero usage. Token totals include input and output only when every matching row provides both counts. Cache and image fields are excluded. Gross, billed and discounted AI credits appear separately. Claude Code, Gemini and Antigravity use local tracking. Overlapping limits stay separate. Combined totals can be partial because provider definitions, reporting dates and coverage differ.
 
@@ -80,6 +80,8 @@ OpenAI documents direct Android sign-in with a registered public client and an H
 
 ### Connect Copilot with a personal access token
 
+Copilot Free can show chat and code completion usage, remaining counts and reset dates when GitHub returns the account counters. Quotaman subtracts the remaining count from the reported limit. It does not assume a fixed Free allowance. An empty billing report alone cannot establish usage or quota.
+
 1. Open **Accounts → GitHub Copilot → Connect → Personal access token**. Choose **Create a token on GitHub** to [prefill the token name and Plan permission](https://github.com/settings/personal-access-tokens/new?name=Quotaman&plan=read).
 2. Choose your personal account as the resource owner. Leave repository access at **Public repositories**. Under **Account permissions**, verify **Plan → Read-only**. This is the only [permission the personal AI credit report requires](https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-a-user).
 3. Generate and copy the fine-grained token. In Quotaman tap **Paste**, then **Connect**.
@@ -92,7 +94,7 @@ If billing access fails, check the token owner and Plan permission. An empty mon
 2. Set `GITHUB_APP_CLIENT_ID` to the app's public **Client ID** as a local Gradle property or environment variable. For the Firebase distribution workflow, set the GitHub repository variable `COPILOT_APP_CLIENT_ID`. Keep the GitHub App client secret out of the Android build. GitHub supports [refreshing device-flow tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens#refreshing-a-user-access-token-with-a-refresh-token) using the public ID.
 3. In Quotaman, open **Accounts → GitHub Copilot → Connect → Device code**. Copy the one-time approval code and open GitHub using the button. Paste the code, approve access, and return to the app. The app validates the billing report before saving the encrypted credentials.
 
-Fine-grained personal access tokens with **Plan: read** are available through the same account screen. Builds without a GitHub App client ID show **Personal access token** as the only option in the picker. The personal billing report does not identify a Copilot subscription tier. If the account has no report rows, its live metrics are unavailable.
+Builds without a GitHub App client ID show **Personal access token** as the only option. Quotaman also checks GitHub’s undocumented `/copilot_internal/user` endpoint for the plan and remaining quota. GitHub can deny this request independently of billing access. Quota snapshots can be incomplete or stale, especially on credit-based plans. Verify balances under [Billing and licensing → AI usage](https://github.com/settings/billing). Premium request limits are never used as AI credit limits.
 
 ### Antigravity sign-in
 

@@ -220,7 +220,7 @@ internal fun encodeBurn(history: BurnHistory) = JSONObject().apply {
 
 internal fun encodeDailyReports(reports: Map<LocalDate, DailyReport>) = JSONObject().apply {
     reports.forEach { (date, report) ->
-        put(date.toString(), JSONObject().put("checked", report.checkedAt.toEpochMilli())
+        put(date.toString(), JSONObject().put("checked", report.checkedAt.toEpochMilli()).put("fallbacks", true)
             .put("values", JSONObject(report.values)))
     }
 }
@@ -232,6 +232,8 @@ internal fun decodeDailyReports(json: JSONObject?): Map<LocalDate, DailyReport> 
         val row = json.optJSONObject(key) ?: continue
         val checked = row.optLong("checked").takeIf { it > 0 } ?: continue
         val values = row.optJSONObject("values") ?: continue
+        // Revisit empty dates cached before summary and premium reports were supported.
+        if (values.length() == 0 && !row.optBoolean("fallbacks")) continue
         put(date, DailyReport(Instant.ofEpochMilli(checked), decodeCounters(values)))
     }
 }

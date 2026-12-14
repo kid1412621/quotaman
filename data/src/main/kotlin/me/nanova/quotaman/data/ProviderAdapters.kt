@@ -106,7 +106,7 @@ internal class CopilotAdapter(
     override val deviceAuth = clientId.takeIf(String::isNotBlank)?.let { GitHubDeviceAuth(it, clock) }
 
     override val access = ProviderAccess(
-        note = "For personally billed Copilot plans. See monthly credits and input plus output tokens when reported. Check GitHub for your remaining included credits.",
+        note = "Personal billing reports show AI credits or premium requests. Remaining quota appears when GitHub shares it for this account.",
         url = "https://github.com/settings/billing",
         methods = buildList {
             if (deviceAuth != null) {
@@ -128,16 +128,32 @@ internal class CopilotAdapter(
             val month = YearMonth.now(clock.withZone(ZoneOffset.UTC))
             // GitHub resets individual included credits at the start of each UTC calendar month.
             val reset = month.plusMonths(1).atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC)
-            val report = get(reportPath(login, month), credential.accessToken)
-            val allowances = copilotAllowances(report, reset)
-            if (allowances.isEmpty() && report.getJSONArray("usageItems").length() != 0) {
-                return@withContext FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
+            val snapshot = optionalReport("/copilot_internal/user", credential.accessToken)
+            val quota = mergeCopilotQuota(emptyList(), snapshot, clock.instant())
+            val billing = try {
+                val report = get(reportPath(login, month), credential.accessToken)
+                val totals = copilotAllowances(report, reset).ifEmpty {
+                    fallbackReport(login, month, credential.accessToken)?.let { copilotAllowances(it.second, reset) }.orEmpty()
+                }
+                if (quota.isEmpty() && totals.isEmpty() && report.getJSONArray("usageItems").length() != 0) {
+                    return@withContext FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
+                }
+                totals
+            } catch (error: IOException) {
+                if (quota.isEmpty() || error is HttpFailure && error.code == 401) throw error
+                emptyList()
+            } catch (error: JSONException) {
+                if (quota.isEmpty()) throw error
+                emptyList()
             }
+            val allowances = if (billing.isEmpty()) quota else mergeCopilotQuota(billing, snapshot, clock.instant())
             // A valid empty month (e.g. on the first) can still have previous daily reports.
             val identified = if (credential.accountId == id) null else StoredCredential(
                 credential.accessToken, credential.refreshToken, credential.expiresAt, accountId = id,
             )
-            FetchResult.Success(Reading(allowances, clock.instant()), credential = identified)
+            val plan = if (snapshot?.optString("access_type_sku") == "free_limited_copilot") "Free"
+                else (snapshot?.opt("copilot_plan") as? String)?.takeIf { it.isNotBlank() }
+            FetchResult.Success(Reading(allowances, clock.instant(), subscriptionPlan = plan), credential = identified)
         } catch (error: HttpFailure) {
             FetchResult.Failed(
                 when (error.code) {
@@ -163,8 +179,32 @@ internal class CopilotAdapter(
         return login to id.toString()
     }
 
-    private fun reportPath(login: String, month: YearMonth) =
-        "/users/$login/settings/billing/ai_credit/usage?year=${month.year}&month=${month.monthValue}"
+    private fun reportPath(login: String, month: YearMonth, endpoint: String = "ai_credit/usage") =
+        "/users/$login/settings/billing/$endpoint?year=${month.year}&month=${month.monthValue}"
+
+    private fun optionalReport(path: String, token: String): JSONObject? = try {
+        get(path, token)
+    } catch (_: IOException) {
+        null
+    } catch (_: JSONException) {
+        null
+    }
+
+    // These reports overlap. Take the first usable source, never add totals across reports.
+    private fun fallbackReport(login: String, month: YearMonth, token: String): Pair<String, JSONObject>? {
+        for (endpoint in listOf("usage/summary", "premium_request/usage")) {
+            val path = reportPath(login, month, endpoint)
+            try {
+                val report = get(path, token)
+                if (copilotCounters(report).isNotEmpty()) return endpoint to report
+            } catch (error: HttpFailure) {
+                if (error.code !in listOf(403, 404)) throw error
+            } catch (_: JSONException) {
+                continue
+            }
+        }
+        return null
+    }
 
     suspend fun importHistory(
         credential: StoredCredential,
@@ -173,12 +213,24 @@ internal class CopilotAdapter(
     ) {
         if (dates.isEmpty()) return
         val login = user(credential).first
+        // Probe alternatives once per month instead of issuing three requests for every empty day.
+        val fallbacks = mutableMapOf<YearMonth, String?>()
         for (date in dates) {
             currentCoroutineContext().ensureActive()
             val path = reportPath(login, YearMonth.from(date)) + "&day=${date.dayOfMonth}"
             // An invalid day stays pending. HTTP failures still stop the batch.
             val values = try {
-                copilotDailyValues(get(path, credential.accessToken), date)
+                val report = get(path, credential.accessToken)
+                val daily = copilotDailyValues(report, date)
+                if (!daily.isNullOrEmpty() || report.getJSONArray("usageItems").length() > 0) daily else {
+                    val month = YearMonth.from(date)
+                    if (month !in fallbacks) fallbacks[month] = fallbackReport(login, month, credential.accessToken)?.first
+                    val endpoint = fallbacks[month]
+                    if (endpoint == null) daily else {
+                        val alternate = reportPath(login, month, endpoint) + "&day=${date.dayOfMonth}"
+                        copilotDailyValues(get(alternate, credential.accessToken), date)
+                    }
+                }
             } catch (_: JSONException) {
                 null
             } ?: continue
@@ -225,16 +277,21 @@ internal fun copilotDailyValues(report: JSONObject, date: LocalDate): Map<String
 
 private fun copilotCounters(report: JSONObject): Map<CopilotMetric, Double> {
     val usage = report.getJSONArray("usageItems")
-    val rows = (0 until usage.length()).map(usage::getJSONObject)
+    val copilot = (0 until usage.length()).map(usage::getJSONObject)
         .filter {
             val product = it.optString("product").trim().lowercase().removePrefix("github ")
-            val unit = it.optString("unitType").lowercase().replace(creditSeparators, "")
-            (product.startsWith("copilot") ||
-                it.optString("sku").trim().startsWith("Copilot ", ignoreCase = true)) &&
-                unit in creditUnits
+            product.startsWith("copilot") || it.optString("sku").trim().startsWith("Copilot ", ignoreCase = true)
         }
+    fun JSONObject.unitType() = optString("unitType").lowercase().replace(creditSeparators, "")
+    val rows = copilot.filter { it.unitType() in creditUnits }
     if (rows.isEmpty()) {
-        return emptyMap()
+        val requests = copilot.filter {
+            it.unitType() in setOf("request", "requests", "premiumrequests") &&
+                it.optString("sku").contains("premium", ignoreCase = true)
+        }
+        if (requests.isEmpty()) return emptyMap()
+        val count = sum(requests, "grossQuantity") ?: return emptyMap()
+        return mapOf(CopilotMetric.REQUESTS to count)
     }
     val input = sum(rows, "tokenInput")
     val output = sum(rows, "tokenOutput")
@@ -247,7 +304,7 @@ private fun copilotCounters(report: JSONObject): Map<CopilotMetric, Double> {
 }
 
 private val creditSeparators = Regex("[\\s_-]+")
-private val creditUnits = setOf("aicredit", "aicredits", "credit", "credits")
+private val creditUnits = setOf("aicredit", "aicredits", "credit", "credits", "aiunit", "aiunits")
 
 private fun sum(rows: List<JSONObject>, key: String): Double? {
     val values = rows.map { it.optDouble(key).takeIf { value -> value.isFinite() && value >= 0 } }

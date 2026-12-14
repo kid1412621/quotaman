@@ -9,7 +9,10 @@ import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
@@ -32,6 +35,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import me.nanova.quotaman.domain.*
+import me.nanova.quotaman.ui.accentRes
 import java.text.NumberFormat
 import java.time.LocalDate
 
@@ -121,7 +125,8 @@ private fun BurnContent(state: MonitorState, prefs: Preferences) {
     val title = (provider?.label ?: "Overall") + if (choices.size > 1) " ›" else ""
     val titleAction = if (choices.size > 1) switchProvider else detail
     val metric = window.label + if (windows.size > 1) " ›" else ""
-    val chart = drawBurn(window.values, layout, dark = colors.surface.getColor(context).luminance() < .5f)
+    val accent = provider?.let { Color(context.getColor(it.accentRes)) } ?: colors.primary.getColor(context)
+    val chart = drawBurn(window.values, layout, accent, dark = colors.surface.getColor(context).luminance() < .5f)
     val titleStyle = TextStyle(color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     val bodyStyle = TextStyle(color = colors.onSurface, fontSize = 12.sp)
     val windowAction = if (windows.size > 1) switchWindow else detail
@@ -168,15 +173,12 @@ private fun BurnControl(text: String, style: TextStyle, modifier: GlanceModifier
     }
 }
 
-private fun drawBurn(values: List<Double?>, layout: BurnLayout, dark: Boolean): Bitmap {
+private fun drawBurn(values: List<Double?>, layout: BurnLayout, accent: Color, dark: Boolean): Bitmap {
     // Missing, measured zero, then four levels of activity.
-    val palette = if (dark) {
-        intArrayOf(0xFF242B33.toInt(), 0xFF343D47.toInt(), 0xFF0E4429.toInt(),
-            0xFF006D32.toInt(), 0xFF26A641.toInt(), 0xFF39D353.toInt())
-    } else {
-        intArrayOf(0xFFEEF0F4.toInt(), 0xFFDBE0E6.toInt(), 0xFF9BE9A8.toInt(),
-            0xFF40C463.toInt(), 0xFF30A14E.toInt(), 0xFF216E39.toInt())
-    }
+    val empty = if (dark) Color(0xFF242B33) else Color(0xFFEEF0F4)
+    val zero = if (dark) Color(0xFF343D47) else Color(0xFFDBE0E6)
+    val palette = intArrayOf(empty.toArgb(), zero.toArgb(), lerp(empty, accent, .35f).toArgb(),
+        lerp(empty, accent, .55f).toArgb(), lerp(empty, accent, .78f).toArgb(), accent.toArgb())
     val peak = values.filterNotNull().maxOrNull()?.takeIf { it > 0 } ?: 1.0
     val bitmap = Bitmap.createBitmap(layout.columns * 40, layout.rows * 40, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
