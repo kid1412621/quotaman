@@ -25,34 +25,60 @@ object MdSpacing {
     val xl = 48.dp
 }
 
+// Porcelain uses the logo indigo and porcelain directly. Coral has darker and
+// lighter tones for legible labels and progress indicators on each surface.
+private val indigo = Color(0xFF3743AD)
+private val porcelain = Color(0xFFE6ECFF)
+
+
 private val light = lightColorScheme(
-    primary = Color(0xFF5846A6), onPrimary = Color.White,
-    primaryContainer = Color(0xFFE8DEFF), onPrimaryContainer = Color(0xFF25155D),
-    secondary = Color(0xFF625780), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEAE0FC), onSecondaryContainer = Color(0xFF251D3E),
-    tertiary = Color(0xFF366654), onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFBCEBD5), onTertiaryContainer = Color(0xFF102F24),
-    background = Color(0xFFFBF8FF), onBackground = Color(0xFF1F1B2B),
-    surface = Color(0xFFFBF8FF), onSurface = Color(0xFF1F1B2B),
-    surfaceContainerLow = Color(0xFFF5F0FC), surfaceContainer = Color(0xFFEFE9F7),
-    surfaceContainerHigh = Color(0xFFE9E3F1), surfaceContainerHighest = Color(0xFFE3DDED),
-    surfaceContainerLowest = Color.White, surfaceVariant = Color(0xFFE8E1F1),
-    onSurfaceVariant = Color(0xFF4A4558), outlineVariant = Color(0xFFCAC3D4),
+    primary = indigo, onPrimary = Color.White,
+    primaryContainer = porcelain, onPrimaryContainer = Color(0xFF16216F),
+    inversePrimary = Color(0xFFBBC3FF),
+    secondary = Color(0xFF47577E), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFDCE5FF), onSecondaryContainer = Color(0xFF1E305B),
+    tertiary = Color(0xFFA6341D), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFDBD2), onTertiaryContainer = Color(0xFF641807),
+    background = Color(0xFFFAFAFF), onBackground = Color(0xFF191C2C),
+    surface = Color(0xFFFAFAFF), onSurface = Color(0xFF191C2C),
+    surfaceDim = Color(0xFFD9DCEA), surfaceBright = Color(0xFFFAFAFF),
+    surfaceContainerLow = Color(0xFFF1F4FF), surfaceContainer = Color(0xFFEBEFFF),
+    surfaceContainerHigh = Color(0xFFE4E9FA), surfaceContainerHighest = Color(0xFFDCE2F5),
+    surfaceContainerLowest = Color.White, surfaceVariant = Color(0xFFE1E5F5),
+    onSurfaceVariant = Color(0xFF42475D), outline = Color(0xFF70758C),
+    outlineVariant = Color(0xFFC3C8DD), surfaceTint = indigo,
+    inverseSurface = Color(0xFF2D3145), inverseOnSurface = Color(0xFFF0F2FF),
+    primaryFixed = porcelain, primaryFixedDim = Color(0xFFBBC3FF),
+    onPrimaryFixed = Color(0xFF10165B), onPrimaryFixedVariant = Color(0xFF2D389A),
+    secondaryFixed = Color(0xFFDCE5FF), secondaryFixedDim = Color(0xFFBAC9F0),
+    onSecondaryFixed = Color(0xFF102144), onSecondaryFixedVariant = Color(0xFF34456B),
+    tertiaryFixed = Color(0xFFFFDBD2), tertiaryFixedDim = Color(0xFFFFB4A2),
+    onTertiaryFixed = Color(0xFF400B00), onTertiaryFixedVariant = Color(0xFF83250F),
 )
 
 private val dark = darkColorScheme(
-    primary = Color(0xFFCEBFFF), onPrimary = Color(0xFF36246F),
-    primaryContainer = Color(0xFF49358B), onPrimaryContainer = Color(0xFFE8DEFF),
-    secondary = Color(0xFFD0C3ED), onSecondary = Color(0xFF35294E),
-    secondaryContainer = Color(0xFF4B3F65), onSecondaryContainer = Color(0xFFEAE0FC),
-    tertiary = Color(0xFFA1CFB9), onTertiary = Color(0xFF13372B),
-    tertiaryContainer = Color(0xFF244F40), onTertiaryContainer = Color(0xFFBCEBD5),
-    background = Color(0xFF15121D), onBackground = Color(0xFFE9E2F3),
-    surface = Color(0xFF15121D), onSurface = Color(0xFFE9E2F3),
-    surfaceContainerLow = Color(0xFF1D1927), surfaceContainer = Color(0xFF221E2C),
-    surfaceContainerHigh = Color(0xFF2C2737), surfaceContainerHighest = Color(0xFF373241),
-    surfaceContainerLowest = Color(0xFF100E17), surfaceVariant = Color(0xFF494355),
-    onSurfaceVariant = Color(0xFFCEC5D8), outlineVariant = Color(0xFF494355),
+    primary = light.inversePrimary, onPrimary = Color(0xFF182378),
+    primaryContainer = Color(0xFF2D3895), onPrimaryContainer = porcelain,
+    inversePrimary = indigo,
+    secondary = light.secondaryFixedDim, onSecondary = Color(0xFF1E305B),
+    secondaryContainer = Color(0xFF34456B), onSecondaryContainer = light.secondaryContainer,
+    tertiary = light.tertiaryFixedDim, onTertiary = Color(0xFF5F1605),
+    tertiaryContainer = Color(0xFF75240F), onTertiaryContainer = light.tertiaryContainer,
+    background = Color(0xFF101321), onBackground = Color(0xFFE5E8FA),
+    surface = Color(0xFF101321), onSurface = Color(0xFFE5E8FA),
+    surfaceDim = Color(0xFF101321), surfaceBright = Color(0xFF363B50),
+    surfaceContainerLow = Color(0xFF181C2D), surfaceContainer = Color(0xFF1E2234),
+    surfaceContainerHigh = Color(0xFF272C40), surfaceContainerHighest = Color(0xFF32374E),
+    surfaceContainerLowest = Color(0xFF0A0D18), surfaceVariant = Color(0xFF40465D),
+    onSurfaceVariant = Color(0xFFC3C8DD), outline = Color(0xFF8D94AF),
+    outlineVariant = Color(0xFF434960), surfaceTint = light.inversePrimary,
+    inverseSurface = Color(0xFFE5E8FA), inverseOnSurface = Color(0xFF272C40),
+    primaryFixed = light.primaryFixed, primaryFixedDim = light.primaryFixedDim,
+    onPrimaryFixed = light.onPrimaryFixed, onPrimaryFixedVariant = light.onPrimaryFixedVariant,
+    secondaryFixed = light.secondaryFixed, secondaryFixedDim = light.secondaryFixedDim,
+    onSecondaryFixed = light.onSecondaryFixed, onSecondaryFixedVariant = light.onSecondaryFixedVariant,
+    tertiaryFixed = light.tertiaryFixed, tertiaryFixedDim = light.tertiaryFixedDim,
+    onTertiaryFixed = light.onTertiaryFixed, onTertiaryFixedVariant = light.onTertiaryFixedVariant,
 )
 
 private val base = Typography()
@@ -74,7 +100,7 @@ private val typography = Typography(
 @Composable
 fun QuotaTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current

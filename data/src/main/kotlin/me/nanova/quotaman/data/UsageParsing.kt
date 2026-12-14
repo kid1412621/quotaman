@@ -5,6 +5,7 @@ import me.nanova.quotaman.domain.Reading
 import me.nanova.quotaman.domain.UsageKind
 import java.net.URI
 import java.net.URLDecoder
+import java.time.Duration
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import org.json.JSONArray
@@ -60,7 +61,7 @@ internal fun claudeChatOrganization(body: String, preferred: String? = null): Pa
 
 internal fun readClaudeUsage(body: JSONObject, fetchedAt: Instant, plan: String? = null): Reading {
     val allowances = buildList {
-        usageWindow(body.optJSONObject("five_hour"), "session", "5-hour window")?.let(::add)
+        usageWindow(body.optJSONObject("five_hour"), "session", "5-hour window", Duration.ofHours(5))?.let(::add)
         usageWindow(body.optJSONObject("seven_day"), "weekly", "Weekly limit")?.let(::add)
         usageWindow(body.optJSONObject("seven_day_opus"), "opus", "Weekly · Opus")?.let(::add)
         usageWindow(body.optJSONObject("seven_day_sonnet"), "sonnet", "Weekly · Sonnet")?.let(::add)
@@ -246,7 +247,7 @@ private fun claudePlan(capabilities: List<String>): String? = when {
     else -> null
 }
 
-private fun usageWindow(window: JSONObject?, id: String, label: String): Allowance? {
+private fun usageWindow(window: JSONObject?, id: String, label: String, duration: Duration? = null): Allowance? {
     val used = window?.optDouble("utilization")?.takeIf { it.isFinite() && it >= 0 } ?: return null
     return Allowance(
         id = id,
@@ -254,6 +255,7 @@ private fun usageWindow(window: JSONObject?, id: String, label: String): Allowan
         unit = "%",
         remainingPercent = (100.0 - used).coerceAtLeast(0.0),
         resetsAt = instantOrNull(window, "resets_at"),
+        windowSeconds = duration?.seconds,
     )
 }
 
@@ -269,6 +271,7 @@ private fun geminiPool(pools: JSONArray, type: String, id: String, label: String
             unit = "%",
             remainingPercent = ((1.0 - usedFraction) * 100.0).coerceIn(0.0, 100.0),
             resetsAt = instantOrNull(pool.optJSONObject("gxu"), "windowRefreshesAt"),
+            windowSeconds = if (type == "GXU_FIVE_HOURLY") Duration.ofHours(5).seconds else null,
         )
     }
     return null

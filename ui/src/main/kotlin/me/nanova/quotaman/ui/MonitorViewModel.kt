@@ -2,15 +2,17 @@ package me.nanova.quotaman.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import java.time.LocalDate
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.AlertPreferences
 import me.nanova.quotaman.domain.AppSettings
-import me.nanova.quotaman.domain.BrowserApproval
+import me.nanova.quotaman.domain.DeviceSignInProgress
 import me.nanova.quotaman.domain.BrowserCallback
 import me.nanova.quotaman.domain.BrowserConnectResult
 import me.nanova.quotaman.domain.BrowserSignIn
 import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.Provider
+import me.nanova.quotaman.domain.GrokImportResult
 import me.nanova.quotaman.domain.ProviderOrderTarget
 import me.nanova.quotaman.domain.QuotaRepository
 import me.nanova.quotaman.domain.RefreshQuotas
@@ -36,8 +38,8 @@ class MonitorViewModel(
     val connecting = mutableConnecting.asStateFlow()
     private val mutableConnectionError = MutableStateFlow<String?>(null)
     val connectionError = mutableConnectionError.asStateFlow()
-    private val mutableApproval = MutableStateFlow<BrowserApproval?>(null)
-    val browserApproval = mutableApproval.asStateFlow()
+    private val mutableDeviceProgress = MutableStateFlow<DeviceSignInProgress?>(null)
+    val deviceProgress = mutableDeviceProgress.asStateFlow()
     private val mutableBrowserSignIn = MutableStateFlow<BrowserSignIn?>(null)
     val browserSignIn = mutableBrowserSignIn.asStateFlow()
     private val mutableConnectedProvider = MutableStateFlow<Provider?>(null)
@@ -60,12 +62,66 @@ class MonitorViewModel(
 
     fun setDemo(enabled: Boolean) = change { repository.setDemo(enabled) }
 
+    private val mutableGrokReview = MutableStateFlow<GrokImportResult.Review?>(null)
+    val grokReview = mutableGrokReview.asStateFlow()
+
+    fun dismissGrokReview() { mutableGrokReview.value = null }
+
+    fun importGrokHistory(uri: String, onImported: (LocalDate) -> Unit) {
+        dismissGrokReview()
+        handleGrokImport(onImported) { repository.importGrokHistory(uri) }
+    }
+
+    fun confirmGrokImport(rememberLink: Boolean, onImported: (LocalDate) -> Unit) {
+        val review = mutableGrokReview.value ?: return
+        if (mutableGrokReview.compareAndSet(review, null)) handleGrokImport(onImported) { review.confirm(rememberLink) }
+    }
+
+    fun forgetGrokCsvLink() {
+        dismissGrokReview()
+        change {
+            repository.forgetGrokCsvLink()
+            mutableMessage.value = "Forgot the CSV account link. Saved usage is unchanged."
+        }
+    }
+
+    private fun handleGrokImport(onImported: (LocalDate) -> Unit, action: suspend () -> GrokImportResult) {
+        viewModelScope.launch {
+            try {
+                mutableMessage.value = when (val result = action()) {
+                    is GrokImportResult.Review -> {
+                        mutableGrokReview.value = result
+                        return@launch
+                    }
+                    is GrokImportResult.Imported -> {
+                        onImported(result.latest)
+                        val changed = result.days - result.unchanged
+                        if (changed > 0) onDataChanged()
+                        when {
+                            changed == 0 -> "Already imported. All daily token totals match."
+                            result.unchanged > 0 -> "Updated ${changed} ${if (changed == 1) "day" else "days"}. ${result.unchanged} unchanged."
+                            else -> "Imported Grok Build and Cursor tokens for ${result.days} ${if (result.days == 1) "day" else "days"}."
+                        }
+                    }
+                    GrokImportResult.AccountMismatch -> "Couldn’t identify one matching user. Choose a personal Grok CSV."
+                    GrokImportResult.NoMatchingRows -> "No Grok Build or Cursor tokens in this account’s last 91 days."
+                    GrokImportResult.InvalidFile -> "Couldn’t read the file. Choose an xAI usage CSV."
+                    GrokImportResult.AccountUnavailable -> "Check your personal Grok connection in Accounts and try again."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableMessage.value = "Couldn’t save Grok usage. Try importing again."
+            }
+        }
+    }
+
     fun connect(provider: Provider, credential: String) = connectUsing(provider) {
         BrowserConnectResult.Completed(repository.connect(provider, credential))
     }
 
     fun connectWithDeviceCode(provider: Provider) = connectUsing(provider) {
-        repository.connectWithDeviceCode(provider) { mutableApproval.value = it }
+        repository.connectWithDeviceCode(provider) { mutableDeviceProgress.value = it }
     }
 
     fun connectWithWebSession(provider: Provider, sessionCookie: String, pageUrl: String) = connectUsing(provider) {
@@ -120,21 +176,30 @@ class MonitorViewModel(
                     mutableConnectedProvider.value = provider
                     onDataChanged()
                 } else {
-                    mutableConnectionError.value = when (result) {
+                    val reason = when (result) {
                         BrowserConnectResult.Failure.DECLINED -> "Sign-in was not accepted. Try again."
                         BrowserConnectResult.Failure.EXPIRED -> "That sign-in code expired. Start again to get a new one."
                         BrowserConnectResult.Failure.UNAVAILABLE -> "This sign-in method is unavailable."
                         BrowserConnectResult.Failure.NETWORK -> "Could not reach the provider. Check your connection and try again."
                         is BrowserConnectResult.Completed -> when (result.status) {
                             AccountStatus.SIGN_IN_EXPIRED -> "${provider.label} did not accept the credential."
-                            AccountStatus.METRICS_UNAVAILABLE ->
+                            AccountStatus.BILLING_ACCESS_UNAVAILABLE ->
+                                "GitHub could not provide the personal billing report. Check Account permissions → Plan → Read-only and confirm you pay for Copilot personally."
+                            AccountStatus.METRICS_UNAVAILABLE -> if (provider == Provider.COPILOT)
+                                "Could not read Copilot usage from GitHub’s response. Check your personal billing report on GitHub."
+                            else
                                 "${provider.label} returned no usage metrics. Check your account and the granted permissions."
-                            else -> "Could not connect. Try again."
+                            else -> "Could not finish connecting. Try again."
                         }
+                    }
+                    mutableConnectionError.value = when (mutableDeviceProgress.value) {
+                        DeviceSignInProgress.CheckingQuota -> "Device approved. $reason"
+                        null -> reason
+                        else -> "No credential received. $reason"
                     }
                 }
             } finally {
-                mutableApproval.value = null
+                mutableDeviceProgress.value = null
                 mutableConnecting.value = false
             }
         }

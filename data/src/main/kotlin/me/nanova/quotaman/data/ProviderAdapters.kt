@@ -8,20 +8,48 @@ import me.nanova.quotaman.domain.CredentialPrompt
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.ProviderAccess
 import me.nanova.quotaman.domain.Reading
-import me.nanova.quotaman.domain.UsageKind
+import me.nanova.quotaman.domain.CopilotMetric
+import me.nanova.quotaman.domain.burnKey
 import java.io.IOException
 import java.net.URL
 import java.time.Clock
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 
+// A workspace ID alone can be shared by several users. A Gemini account index
+// is also not a stable identity. Never transfer a different user's history.
+internal fun StoredCredential.matchesBurnAccount(provider: Provider, other: StoredCredential): Boolean {
+    // Older Copilot credentials predate storage of GitHub's numeric user ID.
+    if (provider == Provider.COPILOT && accountId == null && accessToken.isNotBlank()) {
+        return accessToken == other.accessToken
+    }
+    if (accountId != other.accountId) return false
+    if (!sessionCookie.isNullOrBlank() && sessionCookie == other.sessionCookie) return true
+    if (accessToken.isNotBlank() && accessToken == other.accessToken) return true
+    if (provider == Provider.COPILOT) return (accountId?.toLongOrNull() ?: 0) > 0
+    if ((provider != Provider.CODEX && provider != Provider.GROK) || accountId.isNullOrBlank()) return false
+    fun subject(token: String): String? = runCatching {
+        val payload = java.util.Base64.getUrlDecoder().decode(token.split('.')[1])
+        (JSONObject(payload.toString(Charsets.UTF_8)).opt("sub") as? String)?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+    val previous = subject(accessToken) ?: return false
+    return previous == subject(other.accessToken)
+}
+
 internal sealed interface FetchResult {
-    data class Success(val reading: Reading, val credential: StoredCredential? = null) : FetchResult
+    data class Success(
+        val reading: Reading,
+        val credential: StoredCredential? = null,
+        val dailyTokens: Map<LocalDate, Long> = emptyMap(),
+    ) : FetchResult
     data class Failed(val status: AccountStatus) : FetchResult
 }
 
@@ -52,7 +80,8 @@ internal interface ProviderAdapter {
 
 internal fun providerAdapters(
     clock: Clock,
-    githubClientId: String,
+    copilot: CopilotAdapter,
+    grok: GrokAdapter,
     antigravityClientId: String,
     antigravityClientSecret: String,
 ): Map<Provider, ProviderAdapter> = mapOf(
@@ -60,8 +89,8 @@ internal fun providerAdapters(
     Provider.CLAUDE to ClaudeAdapter(clock),
     Provider.GEMINI to GeminiAdapter(clock),
     Provider.ANTIGRAVITY to AntigravityAdapter(clock, antigravityClientId, antigravityClientSecret),
-    Provider.COPILOT to CopilotAdapter(clock, githubClientId),
-    Provider.GROK to GrokAdapter(clock),
+    Provider.COPILOT to copilot,
+    Provider.GROK to grok,
 )
 
 private class UnavailableAdapter(note: String, url: String, linkLabel: String = "Open usage page") : ProviderAdapter {
@@ -69,7 +98,11 @@ private class UnavailableAdapter(note: String, url: String, linkLabel: String = 
     override suspend fun fetch(credential: StoredCredential) = FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
 }
 
-private class CopilotAdapter(private val clock: Clock, clientId: String) : ProviderAdapter {
+internal class CopilotAdapter(
+    private val clock: Clock,
+    clientId: String,
+    private val get: (String, String) -> JSONObject = ::githubGet,
+) : ProviderAdapter {
     override val deviceAuth = clientId.takeIf(String::isNotBlank)?.let { GitHubDeviceAuth(it, clock) }
 
     override val access = ProviderAccess(
@@ -83,33 +116,33 @@ private class CopilotAdapter(private val clock: Clock, clientId: String) : Provi
         },
         credential = CredentialPrompt(
             label = "GitHub token",
-            instructions = "Create a fine-grained GitHub personal access token with read access to Plan and paste it below.",
+            instructions = "Create a fine-grained token for your personal account. Under Account permissions, select Plan → Read-only. Leave repository access at Public repositories. Generate the token and paste it below. Organization-paid Copilot usage is excluded.",
             setupLabel = "Create a token on GitHub",
-            setupUrl = "https://github.com/settings/personal-access-tokens/new",
+            setupUrl = "https://github.com/settings/personal-access-tokens/new?name=Quotaman&plan=read",
         ),
     )
 
     override suspend fun fetch(credential: StoredCredential): FetchResult = withContext(Dispatchers.IO) {
         try {
-            val login = get("/user", credential.accessToken).getString("login")
-            if (!login.matches(Regex("[A-Za-z0-9-]{1,39}"))) {
-                return@withContext FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
-            }
+            val (login, id) = user(credential)
             val month = YearMonth.now(clock.withZone(ZoneOffset.UTC))
             // GitHub resets individual included credits at the start of each UTC calendar month.
             val reset = month.plusMonths(1).atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC)
-            val report = get(
-                "/users/$login/settings/billing/ai_credit/usage?year=${month.year}&month=${month.monthValue}",
-                credential.accessToken,
-            )
+            val report = get(reportPath(login, month), credential.accessToken)
             val allowances = copilotAllowances(report, reset)
-            if (allowances.isEmpty()) FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
-            else FetchResult.Success(Reading(allowances, clock.instant()))
+            if (allowances.isEmpty() && report.getJSONArray("usageItems").length() != 0) {
+                return@withContext FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
+            }
+            // A valid empty month (e.g. on the first) can still have previous daily reports.
+            val identified = if (credential.accountId == id) null else StoredCredential(
+                credential.accessToken, credential.refreshToken, credential.expiresAt, accountId = id,
+            )
+            FetchResult.Success(Reading(allowances, clock.instant()), credential = identified)
         } catch (error: HttpFailure) {
             FetchResult.Failed(
                 when (error.code) {
                     401 -> AccountStatus.SIGN_IN_EXPIRED
-                    403, 404 -> AccountStatus.METRICS_UNAVAILABLE
+                    403, 404 -> AccountStatus.BILLING_ACCESS_UNAVAILABLE
                     else -> AccountStatus.REFRESH_FAILED
                 }
             )
@@ -120,58 +153,103 @@ private class CopilotAdapter(private val clock: Clock, clientId: String) : Provi
         }
     }
 
-    private fun get(path: String, token: String): JSONObject {
-        val connection = URL("https://api.github.com$path").openConnection() as HttpsURLConnection
-        return try {
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 8_000
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("X-GitHub-Api-Version", "2026-03-10")
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            val code = connection.responseCode
-            if (code != 200) throw HttpFailure(code)
-            connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-        } finally {
-            connection.disconnect()
-        }
+    private fun user(credential: StoredCredential): Pair<String, String> {
+        val user = get("/user", credential.accessToken)
+        val login = user.getString("login")
+        val id = user.getLong("id")
+        if (!login.matches(Regex("[A-Za-z0-9-]{1,39}")) || id <= 0 ||
+            (credential.accountId != null && credential.accountId != id.toString())
+        ) throw JSONException("Invalid GitHub user")
+        return login to id.toString()
     }
 
-    private class HttpFailure(val code: Int) : IOException()
+    private fun reportPath(login: String, month: YearMonth) =
+        "/users/$login/settings/billing/ai_credit/usage?year=${month.year}&month=${month.monthValue}"
+
+    suspend fun importHistory(
+        credential: StoredCredential,
+        dates: List<LocalDate>,
+        save: suspend (LocalDate, Map<String, Double>) -> Boolean,
+    ) {
+        if (dates.isEmpty()) return
+        val login = user(credential).first
+        for (date in dates) {
+            currentCoroutineContext().ensureActive()
+            val path = reportPath(login, YearMonth.from(date)) + "&day=${date.dayOfMonth}"
+            // An invalid day stays pending. HTTP failures still stop the batch.
+            val values = try {
+                copilotDailyValues(get(path, credential.accessToken), date)
+            } catch (_: JSONException) {
+                null
+            } ?: continue
+            if (!save(date, values)) return
+        }
+    }
 }
 
-internal fun copilotAllowances(report: JSONObject, reset: java.time.Instant): List<Allowance> {
+internal class HttpFailure(val code: Int) : IOException()
+
+private fun githubGet(path: String, token: String): JSONObject {
+    val connection = URL("https://api.github.com$path").openConnection() as HttpsURLConnection
+    return try {
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 8_000
+        connection.instanceFollowRedirects = false
+        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        connection.setRequestProperty("X-GitHub-Api-Version", "2026-03-10")
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        val code = connection.responseCode
+        if (code != 200) throw HttpFailure(code)
+        connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+internal fun copilotAllowances(report: JSONObject, reset: java.time.Instant): List<Allowance> =
+    copilotCounters(report).map { (metric, value) ->
+        metric.window.copy(label = metric.monthlyLabel, used = value, resetsAt = reset)
+    }
+
+internal fun copilotDailyValues(report: JSONObject, date: LocalDate): Map<String, Double>? {
+    // Do not accidentally repeat a whole month's totals on every day.
+    val period = report.optJSONObject("timePeriod") ?: return null
+    if (period.optInt("year") != date.year || period.optInt("month") != date.monthValue ||
+        period.optInt("day") != date.dayOfMonth
+    ) return null
+    val counters = copilotCounters(report)
+    // Don't cache unrecognized rows as a successfully imported empty day.
+    if (counters.isEmpty() && report.getJSONArray("usageItems").length() > 0) return null
+    return counters.mapKeys { it.key.window.burnKey }
+}
+
+private fun copilotCounters(report: JSONObject): Map<CopilotMetric, Double> {
     val usage = report.getJSONArray("usageItems")
     val rows = (0 until usage.length()).map(usage::getJSONObject)
         .filter {
-            it.optString("product").startsWith("Copilot", ignoreCase = true) &&
-                it.optString("unitType").lowercase() in setOf("ai-credits", "credits")
+            val product = it.optString("product").trim().lowercase().removePrefix("github ")
+            val unit = it.optString("unitType").lowercase().replace(creditSeparators, "")
+            (product.startsWith("copilot") ||
+                it.optString("sku").trim().startsWith("Copilot ", ignoreCase = true)) &&
+                unit in creditUnits
         }
     if (rows.isEmpty()) {
-        return emptyList()
+        return emptyMap()
     }
     val input = sum(rows, "tokenInput")
     val output = sum(rows, "tokenOutput")
-    return listOfNotNull(
-        sum(rows, "grossQuantity")?.let {
-            Allowance(
-                "total", "AI credits reported this month", "AI credits",
-                used = it, resetsAt = reset, kind = UsageKind.TOTAL,
-            )
-        },
-        if (input != null && output != null) {
-            Allowance("tokens", "Input + output this month", "tokens", used = input + output, resetsAt = reset, kind = UsageKind.TOTAL)
-        } else null,
-        sum(rows, "netQuantity")?.let {
-            Allowance("billed", "Billed AI credits", "AI credits", used = it, resetsAt = reset, kind = UsageKind.ADDITIONAL)
-        },
-        sum(rows, "discountQuantity")?.let {
-            Allowance("discounted", "Discounted AI credits", "AI credits", used = it, resetsAt = reset, kind = UsageKind.DISCOUNTED)
-        },
-    )
+    return buildMap {
+        sum(rows, "grossQuantity")?.let { put(CopilotMetric.CREDITS, it) }
+        if (input != null && output != null && (input + output).isFinite()) put(CopilotMetric.TOKENS, input + output)
+        sum(rows, "netQuantity")?.let { put(CopilotMetric.BILLED, it) }
+        sum(rows, "discountQuantity")?.let { put(CopilotMetric.DISCOUNTED, it) }
+    }
 }
+
+private val creditSeparators = Regex("[\\s_-]+")
+private val creditUnits = setOf("aicredit", "aicredits", "credit", "credits")
 
 private fun sum(rows: List<JSONObject>, key: String): Double? {
     val values = rows.map { it.optDouble(key).takeIf { value -> value.isFinite() && value >= 0 } }
-    return if (values.all { it != null }) values.filterNotNull().sum() else null
+    return if (values.all { it != null }) values.filterNotNull().sum().takeIf(Double::isFinite) else null
 }

@@ -21,6 +21,7 @@ class UsageParsingTest {
                 .put("scope", JSONObject().put("model", JSONObject().put("display_name", "Opus")))))
         val reading = readClaudeUsage(body, now, "Max")
         assertEquals("Max", reading.subscriptionPlan)
+        assertEquals(18000L, reading.allowances.first { it.id == "session" }.windowSeconds)
         assertEquals(74.0, reading.allowances.first { it.id == "session" }.remainingPercent!!, 0.0)
         assertEquals("Weekly · Opus", reading.allowances.first { it.id == "model/opus" }.label)
     }
@@ -40,6 +41,7 @@ class UsageParsingTest {
 ]}}}}}}]"""
         val reading = (readGeminiUsage(body, now) as GeminiRead.Ready).reading
         assertEquals("Pro", reading.subscriptionPlan)
+        assertEquals(18000L, reading.allowances.first { it.id == "five-hour" }.windowSeconds)
         assertEquals(74.0, reading.allowances.first { it.id == "five-hour" }.remainingPercent!!, 0.0)
         assertEquals(96.0, reading.allowances.first { it.id == "weekly" }.remainingPercent!!, 0.0)
     }

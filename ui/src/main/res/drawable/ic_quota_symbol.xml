@@ -1,14 +1,14 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
+    android:viewportWidth="260"
+    android:viewportHeight="260">
+    <!-- Transparent center and 4.6-unit seams on the 22.5° and 67.5° troughs
+         preserve the silhouette when Android applies a single tint. -->
     <path
-        android:pathData="M20,15 A9,9 0 1,0 15,20 M15,15 L21,21"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeWidth="1.8" />
+        android:fillColor="#3743AD"
+        android:pathData="M160.0972,208.6713 C150.9611,214.4568 149.6226,230 130,230 109,230 108.9411,212.1981 97.8546,207.6059 86.768,203.0137 74.1386,215.5599 59.2893,200.7107 44.4401,185.8614 56.9863,173.232 52.3941,162.1454 47.8019,151.0589 30,151 30,130 30,109 47.8019,108.9411 52.3941,97.8546 56.9863,86.768 44.4401,74.1386 59.2893,59.2893 74.1386,44.4401 86.768,56.9863 97.8546,52.3941 108.9411,47.8019 109,30 130,30 151,30 151.0589,47.8019 162.1454,52.3941 173.232,56.9863 185.8614,44.4401 200.7107,59.2893 215.5599,74.1386 203.0137,86.768 207.6059,97.8546 212.1981,108.9411 230,109 230,130 230,149.6226 214.4568,150.9611 208.6713,160.0972 L171.4753,144.6901 A44,44 0,1,0 144.6901,171.4753 Z" />
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M6.5,11h2.4v4H6.5z M10.1,9h2.4v6h-2.4z M13.7,7h2.4v5h-2.4z" />
+        android:fillColor="#EF5F42"
+        android:pathData="M206.9109,164.347 C204.5417,174.8983 214.5859,186.8354 200.7107,200.7107 186.8354,214.5859 174.8983,204.5417 164.347,206.9109 L148.94,169.7149 A44,44 0,0,0 169.7149,148.94 Z" />
 </vector>

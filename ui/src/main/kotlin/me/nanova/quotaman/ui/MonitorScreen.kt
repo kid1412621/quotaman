@@ -14,12 +14,15 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -28,6 +31,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +44,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -57,6 +62,7 @@ import me.nanova.quotaman.domain.AppSettings
 import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.ProgressBarStyle
 import me.nanova.quotaman.domain.Provider
+import me.nanova.quotaman.domain.ProviderOrderTarget
 import me.nanova.quotaman.domain.QuotaDateFormat
 import me.nanova.quotaman.domain.QuotaStatus
 import me.nanova.quotaman.domain.Reading
@@ -66,13 +72,18 @@ import java.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 
-private val NAV_DESTINATIONS = listOf("Quota", "Accounts", "Widget", "Settings")
+private val NAV_DESTINATIONS = listOf("Quota", "Burn", "Accounts", "Widget", "Settings")
+
+sealed interface MonitorLink {
+    data class Quota(val provider: Provider) : MonitorLink
+    data class Burn(val provider: Provider?, val metric: String? = null) : MonitorLink
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MonitorScreen(
     viewModel: MonitorViewModel,
-    openProvider: Flow<Provider>,
+    links: Flow<MonitorLink>,
     requestNotifications: () -> Unit,
     pinWidget: (() -> Unit)?,
     openUrl: (String) -> Unit,
@@ -88,8 +99,28 @@ fun MonitorScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var tab by rememberSaveable { mutableStateOf("Quota") }
     var detail by rememberSaveable { mutableStateOf<Provider?>(null) }
+    val quotaGrid = rememberLazyGridState()
+    val burnState = rememberSaveableStateHolder()
+    var burnRequest by remember { mutableStateOf<MonitorLink.Burn?>(null) }
+    var returnToQuota by rememberSaveable { mutableStateOf<Provider?>(null) }
     var now by remember { mutableStateOf(Instant.now()) }
-    LaunchedEffect(openProvider) { openProvider.collect { detail = it } }
+    fun openBurn(request: MonitorLink.Burn) {
+        burnRequest = request
+        detail = null
+        tab = "Burn"
+    }
+    LaunchedEffect(links) {
+        links.collect { link ->
+            returnToQuota = null
+            when (link) {
+                is MonitorLink.Burn -> openBurn(link)
+                is MonitorLink.Quota -> {
+                    tab = "Quota"
+                    detail = link.provider
+                }
+            }
+        }
+    }
     LaunchedEffect(message) {
         message?.let {
             snackbars.showSnackbar(it)
@@ -113,9 +144,16 @@ fun MonitorScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
     BackHandler(detail != null) { detail = null }
+    BackHandler(tab == "Burn" && returnToQuota != null) {
+        tab = "Quota"
+        detail = returnToQuota
+        returnToQuota = null
+    }
     val haptics = LocalHapticFeedback.current
     fun navigate(destination: String) {
+        if (destination == "Burn") burnRequest = MonitorLink.Burn(null)
         if (destination != tab) {
+            returnToQuota = null
             haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
             tab = destination
         }
@@ -130,13 +168,7 @@ fun MonitorScreen(
                 WideNavigationRail(
                     colors = WideNavigationRailDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     header = {
-                        Surface(
-                            modifier = Modifier.padding(top = MdSpacing.xs, bottom = MdSpacing.xs),
-                            shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                        ) {
-                            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { QuotaSymbol() }
-                        }
+                        QuotamanLogo(Modifier.padding(vertical = MdSpacing.xs).size(44.dp))
                     },
                 ) {
                     NAV_DESTINATIONS.forEach { destination ->
@@ -160,7 +192,7 @@ fun MonitorScreen(
                         scrollBehavior = scrollBehavior,
                         title = {
                             Text(
-                                selectedProvider?.label ?: stringResource(R.string.app_name),
+                                selectedProvider?.label ?: if (tab == "Burn") "Burn history" else stringResource(R.string.app_name),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -171,15 +203,11 @@ fun MonitorScreen(
                                     QuotaIcon("Back", describe = true)
                                 }
                             } else if (!useRail) {
-                                Surface(
-                                    modifier = Modifier.padding(start = MdSpacing.sm, end = MdSpacing.xs),
-                                    shape = MaterialTheme.shapes.medium,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                ) { Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { QuotaSymbol() } }
+                                QuotamanLogo(Modifier.padding(start = MdSpacing.sm, end = MdSpacing.xs).size(40.dp))
                             }
                         },
                         actions = {
-                            if (tab == "Quota" || selectedProvider != null) {
+                            if (tab == "Quota" || tab == "Burn" || selectedProvider != null) {
                                 QuotaRefreshButton(refreshing) { viewModel.refresh(force = true) }
                             }
                         },
@@ -217,14 +245,26 @@ fun MonitorScreen(
                     ) { route ->
                         val provider = Provider.entries.firstOrNull { it.name == route }
                         when {
-                            provider != null -> ProviderDetail(
-                                provider,
-                                state,
-                                now,
-                                viewModel.access.getValue(provider),
-                            ) { openUrl(viewModel.access.getValue(provider).url) }
+                            provider != null -> ProviderDetail(provider, state, now, viewModel) {
+                                returnToQuota = provider
+                                openBurn(MonitorLink.Burn(provider))
+                            }
+                            route == "Burn" -> burnState.SaveableStateProvider("Burn") {
+                                val grokReview by viewModel.grokReview.collectAsStateWithLifecycle()
+                                BurnScreen(
+                                    state, now.atZone(ZoneId.systemDefault()).toLocalDate(),
+                                    request = burnRequest, onHandled = { burnRequest = null },
+                                    onAccounts = { navigate("Accounts") },
+                                    onGrokImport = viewModel::importGrokHistory,
+                                    grokReview = grokReview,
+                                    onGrokConfirm = viewModel::confirmGrokImport,
+                                    onGrokDismiss = viewModel::dismissGrokReview,
+                                    onForgetGrokLink = viewModel::forgetGrokCsvLink,
+                                    onGrokUsage = { openUrl(viewModel.access.getValue(Provider.GROK).url) },
+                                )
+                            }
                             route == "Accounts" -> AccountsScreen(
-                                state, viewModel.access, now, connecting, viewModel,
+                                state, viewModel.access, connecting, viewModel,
                                 openUrl, openApprovalUrl, requestNotifications,
                             )
                             route == "Widget" -> WidgetSettings(state, now, refreshing, viewModel, pinWidget, pinBurnWidget)
@@ -246,7 +286,7 @@ fun MonitorScreen(
                                         )
                                     },
                                 ) {
-                                    Dashboard(state, now, onDetail = { detail = it }, onAccounts = { navigate("Accounts") })
+                                    Dashboard(state, now, quotaGrid, viewModel, onDetail = { detail = it }, onAccounts = { navigate("Accounts") })
                                 }
                             }
                         }
@@ -261,29 +301,27 @@ fun MonitorScreen(
 private fun Dashboard(
     state: MonitorState,
     now: Instant,
+    grid: LazyGridState,
+    model: MonitorViewModel,
     onDetail: (Provider) -> Unit,
     onAccounts: () -> Unit,
 ) {
-    val threshold = state.settings.lowQuotaThresholdPercent
-    val interval = state.settings.refreshIntervalMinutes
-    val providers = state.appOrder.filter { state.demo || state.accounts.containsKey(it) }
-    var ready = 0
-    var low = 0
-    var exhausted = 0
-    providers.forEach { provider ->
-        val reading = state.reading(provider)
-        val accountHealthy = state.demo || state.accounts[provider]?.status == AccountStatus.CONNECTED
-        val status = state.previews(provider).minByOrNull { it.fractionLeft ?: Double.POSITIVE_INFINITY }?.quotaStatus(threshold)
-        if (accountHealthy && reading?.isStale(now, interval) == false) {
-            when (status) {
-                QuotaStatus.AVAILABLE -> ready++
-                QuotaStatus.LOW -> low++
-                QuotaStatus.EXHAUSTED -> exhausted++
-                else -> Unit
-            }
+    val providers = state.monitoredProviders
+    if (providers.isEmpty()) {
+        EmptyAccounts(onAccounts)
+        return
+    }
+    val statuses = providers.associateWith { state.quotaStatus(it, now) }
+    var reorder by rememberSaveable { mutableStateOf(false) }
+    if (reorder) {
+        ProviderOrderDialog("Quota and Burn order", providers, { reorder = false }) { order ->
+            val reordered = order.iterator()
+            val appOrder = state.appOrder.map { if (it in providers) reordered.next() else it }
+            model.setProviderOrder(ProviderOrderTarget.APP, appOrder)
         }
     }
     LazyVerticalGrid(
+        state = grid,
         columns = GridCells.Adaptive(324.dp),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = MdSpacing.sm, end = MdSpacing.sm, top = MdSpacing.xs, bottom = MdSpacing.md),
@@ -291,26 +329,13 @@ private fun Dashboard(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Overview(ready, low, exhausted, providers.size, state.demo)
+            Overview(statuses.values, state.demo)
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.padding(top = 12.dp, bottom = 2.dp, start = MdSpacing.xxs)) {
-                SectionTitle("Provider limits")
-                Text(
-                    "Tap a provider for daily burn and reset times",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (providers.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Card(shape = MaterialTheme.shapes.extraLarge) {
-                    Column(Modifier.padding(MdSpacing.md), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Add a provider", style = MaterialTheme.typography.titleLarge)
-                        Text("Connect an account to see usage here, or switch on demo mode to explore sample quotas.")
-                        Button(onClick = onAccounts, shapes = ButtonDefaults.shapes()) { Text("Manage accounts") }
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                SectionTitle("Account limits")
+                if (providers.size > 1) {
+                    TextButton(onClick = { reorder = true }) { Text("Reorder") }
                 }
             }
         }
@@ -319,6 +344,7 @@ private fun Dashboard(
                 provider = provider,
                 reading = state.reading(provider),
                 previews = state.previews(provider),
+                status = statuses.getValue(provider),
                 now = now,
                 accountStatus = state.accounts[provider]?.status.takeUnless { state.demo },
                 settings = state.settings,
@@ -329,7 +355,21 @@ private fun Dashboard(
 }
 
 @Composable
-private fun Overview(ready: Int, low: Int, exhausted: Int, total: Int, demo: Boolean) {
+internal fun EmptyAccounts(onAccounts: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(MdSpacing.md), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle("Start tracking")
+        Text("Connect an account to see its limits and daily burn, or turn on demo mode in Settings.")
+        Button(onClick = onAccounts, shapes = ButtonDefaults.shapes()) { Text("Manage accounts") }
+    }
+}
+
+@Composable
+private fun Overview(statuses: Collection<QuotaStatus>, demo: Boolean) {
+    val total = statuses.size
+    val ready = statuses.count { it == QuotaStatus.AVAILABLE }
+    val low = statuses.count { it == QuotaStatus.LOW }
+    val exhausted = statuses.count { it == QuotaStatus.EXHAUSTED }
+    val unknown = total - ready - low - exhausted
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -348,15 +388,15 @@ private fun Overview(ready: Int, low: Int, exhausted: Int, total: Int, demo: Boo
                     foreground = colors.onSurface,
                 )
                 Text(
-                    if (total == 0) "Start tracking" else "$ready ready to use",
+                    "$ready ready to use",
                     style = MaterialTheme.typography.headlineLarge,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    if (total > 0) if (ready + low + exhausted == total) "Based on your selected limits" else "${total - ready - low - exhausted} with stale or unknown limits" else "Connect a provider to get started",
+                    if (unknown == 0) "Based on each account’s tightest limit" else "$unknown with stale or unknown limits",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (total > 0 && (low > 0 || exhausted > 0)) {
+                if (low > 0 || exhausted > 0) {
                     Row(horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs)) {
                         if (low > 0) {
                             StatusTag("$low low", colors.tertiaryContainer, colors.onTertiaryContainer)
@@ -367,7 +407,7 @@ private fun Overview(ready: Int, low: Int, exhausted: Int, total: Int, demo: Boo
                     }
                 }
             }
-            if (total > 0 && LocalDensity.current.fontScale <= 1.3f) {
+            if (LocalDensity.current.fontScale <= 1.3f) {
                 val progress by animateFloatAsState(
                     targetValue = ready.toFloat() / total,
                     animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -397,13 +437,12 @@ private fun ProviderCard(
     provider: Provider,
     reading: Reading?,
     previews: List<Allowance>,
+    status: QuotaStatus,
     now: Instant,
     accountStatus: AccountStatus?,
     settings: AppSettings,
     onClick: () -> Unit,
 ) {
-    val status = previews.minByOrNull { it.fractionLeft ?: Double.POSITIVE_INFINITY }
-        ?.quotaStatus(settings.lowQuotaThresholdPercent)
     val colors = MaterialTheme.colorScheme
     val isWarning = status == QuotaStatus.LOW || status == QuotaStatus.EXHAUSTED
     Card(
@@ -416,7 +455,10 @@ private fun ProviderCard(
                 colors.surfaceContainerLow
             },
         ),
-        border = if (isWarning) BorderStroke(1.dp, colors.error.copy(alpha = 0.35f)) else null,
+        border = if (isWarning) {
+            val outline = if (status == QuotaStatus.LOW) colors.tertiary else colors.error
+            BorderStroke(1.dp, outline.copy(alpha = 0.35f))
+        } else null,
     ) {
         Column(
             Modifier.fillMaxWidth()
@@ -435,7 +477,13 @@ private fun ProviderCard(
                 QuotaIcon("Next")
             }
             if (previews.isNotEmpty()) {
+                val limiting = reading?.primary
+                if (isWarning && limiting != null && limiting !in previews) {
+                    Text("${limiting.displayLabel()} · ${status.label}", style = MaterialTheme.typography.titleSmall)
+                }
                 previews.forEach { AllowanceSummary(it, now, settings) }
+            } else if (provider == Provider.COPILOT && reading != null) {
+                Text("No usage reported this month", style = MaterialTheme.typography.titleLarge)
             } else {
                 Text("Usage unavailable", style = MaterialTheme.typography.titleLarge)
             }
@@ -462,8 +510,11 @@ private fun AllowanceSummary(
     val mode = settings.quotaValueMode
     val valueLabel = allowance.valueLabel(mode)
     val status = allowance.quotaStatus(settings.lowQuotaThresholdPercent)
-    val isCritical = status in setOf(QuotaStatus.LOW, QuotaStatus.EXHAUSTED)
-    val progressColor = if (isCritical) colors.error else colors.primary
+    val progressColor = when (status) {
+        QuotaStatus.LOW -> colors.tertiary
+        QuotaStatus.EXHAUSTED -> colors.error
+        else -> colors.primary
+    }
     val trackColor = colors.surfaceContainerHighest
     val animatedFraction = allowance.displayedFraction(mode)?.let { fraction ->
         animateFloatAsState(
@@ -500,10 +551,12 @@ private fun AllowanceSummary(
                 }
             }
             when (status) {
-                QuotaStatus.LOW, QuotaStatus.EXHAUSTED ->
+                QuotaStatus.EXHAUSTED ->
                     StatusTag(status.label, colors.errorContainer, colors.onErrorContainer, dotColor = colors.error)
-                QuotaStatus.AVAILABLE ->
+                QuotaStatus.LOW ->
                     StatusTag(status.label, colors.tertiaryContainer, colors.onTertiaryContainer, dotColor = colors.tertiary)
+                QuotaStatus.AVAILABLE ->
+                    StatusTag(status.label, colors.secondaryContainer, colors.onSecondaryContainer, dotColor = colors.primary)
                 QuotaStatus.UNKNOWN -> Unit
             }
         }
@@ -530,8 +583,8 @@ private fun ProviderDetail(
     provider: Provider,
     state: MonitorState,
     now: Instant,
-    access: me.nanova.quotaman.domain.ProviderAccess,
-    openProvider: () -> Unit,
+    model: MonitorViewModel,
+    onBurn: () -> Unit,
 ) {
     val reading = state.reading(provider)
     val account = state.accounts[provider]
@@ -546,19 +599,22 @@ private fun ProviderDetail(
                 shape = MaterialTheme.shapes.extraLarge,
             ) {
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         ProviderMark(provider)
-                        ProviderName(provider, Modifier.weight(1f))
+                        StatusTag(
+                            if (state.demo) "Demo data" else account?.status?.statusText() ?: "Disconnected",
+                            colors.surface, colors.onSurface,
+                        )
                         reading?.subscriptionPlan?.let { SubscriptionPlanBadge(it) }
                     }
-                    StatusTag(
-                        if (state.demo) "Demo data" else account?.status?.statusText() ?: "Disconnected",
-                        colors.surface, colors.onSurface,
-                    )
                     when {
+                        provider == Provider.COPILOT && reading?.allowances?.isEmpty() == true -> {
+                            Text("No usage reported this month", style = MaterialTheme.typography.headlineMedium)
+                            Text("GitHub returned an empty personal billing report. Organization and enterprise usage is excluded. Check Burn for previous days.")
+                        }
                         reading?.primary == null -> Text("Usage unavailable", style = MaterialTheme.typography.headlineMedium)
                         reading.primary?.kind == UsageKind.INCLUDED ->
                             Text("Most constrained", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
@@ -571,11 +627,17 @@ private fun ProviderDetail(
                             Text("Last successful refresh · ${localTime(it.fetchedAt, dateFormat)}", style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                    if (provider in state.monitoredProviders) {
+                        FilledTonalButton(onClick = onBurn) {
+                            QuotaIcon("Burn")
+                            Spacer(Modifier.width(MdSpacing.xs))
+                            Text("View burn history")
+                        }
+                    }
                 }
             }
         }
         if (reading != null) {
-            item { BurnCalendar(provider, state, reading, now.atZone(ZoneId.systemDefault()).toLocalDate()) }
             val others = reading.allowances - listOfNotNull(reading.primary)
             if (others.isNotEmpty()) item { SectionTitle("Other windows and usage") }
             items(others.size) { index ->
@@ -584,12 +646,9 @@ private fun ProviderDetail(
                     AllowanceSummary(allowance, now, state.settings)
                 }
             }
-        }
-        if (!state.demo) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(MdSpacing.xs)) {
-                    Text(access.note, color = colors.onSurfaceVariant)
-                    OutlinedButton(onClick = openProvider, shapes = ButtonDefaults.shapes()) { Text(access.linkLabel) }
+            if (reading.allowances.size > 1) item {
+                SettingsCard {
+                    PreviewWindowToggles(state, model, provider, widget = false)
                 }
             }
         }
@@ -646,6 +705,15 @@ internal fun StatusTag(
 }
 
 @Composable
+private fun QuotamanLogo(modifier: Modifier) {
+    Image(
+        painterResource(R.drawable.ic_quota_symbol),
+        contentDescription = null,
+        modifier = modifier.background(colorResource(R.color.quotaman_porcelain), CircleShape),
+    )
+}
+
+@Composable
 private fun QuotaSymbol() {
     Icon(painterResource(R.drawable.ic_quota_symbol), contentDescription = null)
 }
@@ -668,9 +736,19 @@ internal fun QuotaIcon(icon: String, describe: Boolean = false) {
         when (icon) {
             "Back" -> { line(12 to 5, 5 to 12, 12 to 19); line(5 to 12, 20 to 12) }
             "Next" -> line(9 to 6, 15 to 12, 9 to 18)
+            "Expand" -> line(6 to 9, 12 to 15, 18 to 9)
             "Refresh" -> {
                 drawArc(color, 5f, 312f, false, Offset(5 * s, 5 * s), Size(14 * s, 14 * s), style = Stroke(stroke, cap = StrokeCap.Round))
                 line(19 to 5, 19 to 10, 14 to 10)
+            }
+            "Burn" -> {
+                for (row in 0..2) for (column in 0..2) {
+                    drawRoundRect(
+                        color.copy(alpha = if (row + column == 1) .4f else 1f),
+                        Offset((3 + column * 6.5f) * s, (3 + row * 6.5f) * s),
+                        Size(5 * s, 5 * s), androidx.compose.ui.geometry.CornerRadius(s),
+                    )
+                }
             }
             "Accounts" -> {
                 drawCircle(color, 3.2f * s, Offset(12 * s, 8 * s), style = Stroke(stroke))

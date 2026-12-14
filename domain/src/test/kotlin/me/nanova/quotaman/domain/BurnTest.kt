@@ -44,7 +44,97 @@ class BurnTest {
         assertEquals(setOf(day), previous.refreshed(snapshot(15, 80.0, 130.0), zone).burn.keys)
     }
 
-    @Test fun widgetAndDetailShareTheSameDaysAndKeepDemoSeparate() {
+    @Test fun profileHistoryMergesCorrectionsWithoutDuplicatingOrErasingLocalQuota() {
+        val first = account.refreshed(snapshot(15, 75.0, 300.0), zone,
+            mapOf(day.minusDays(1) to 42L, day to 100L, day.minusDays(91) to 5L, day.plusDays(1) to 7L))
+        val corrected = first.refreshed(snapshot(30, 70.0, 500.0), zone, mapOf(day to 125L))
+            .refreshed(snapshot(45, 70.0, 500.0), zone)
+        assertEquals(setOf(day.minusDays(1), day), corrected.burn.keys)
+        assertEquals(125.0, corrected.burn.getValue(day).getValue("profile:tokens"), 0.0)
+        assertEquals(42.0, corrected.burn.getValue(day.minusDays(1)).getValue("profile:tokens"), 0.0)
+        assertEquals(20.0, corrected.burn.getValue(day).getValue("short:%"), 1e-6)
+    }
+
+    @Test fun sameDayResetCapturesUsageSinceNewCycleOnce() {
+        val after = snapshot(75, 96.0, 120.0)
+        val reading = after.copy(allowances = after.allowances.map { it.copy(resetsAt = start.plusSeconds(21600)) })
+        val saved = account.refreshed(reading, zone).refreshed(reading.copy(fetchedAt = start.plusSeconds(5000)), zone)
+        assertEquals(4.0, saved.burn.getValue(day).getValue("short:%"), 1e-6)
+    }
+
+    @Test fun combinedCountsOnlyTokensAndOneActivityPerProvider() {
+        val codex = account.copy(burn = mapOf(
+            day to mapOf("profile:tokens" to 20.0, "short:%" to 30.0, "weekly:%" to 8.0),
+            day.minusDays(1) to mapOf("profile:tokens" to 0.0)))
+        val copilot = account.copy(burn = mapOf(day to mapOf("count:tokens" to 70.0)))
+        val claude = account.copy(burn = mapOf(day to mapOf("weekly:%" to 4.0)),
+            reading = account.reading!!.copy(allowances = account.reading.allowances.take(2)))
+        val accounts = mapOf(Provider.CODEX to codex, Provider.COPILOT to copilot, Provider.CLAUDE to claude)
+        val state = MonitorState(false, emptyMap(), accounts, emptySet(), emptyMap())
+        val total = state.combinedBurn(Provider.entries, day.minusDays(2), day)
+        assertEquals(listOf(null, 0.0, 90.0), total.first().values)
+        assertEquals(listOf(null, 0.0, 3.0), total.last().values)
+        assertEquals(2, total.first().sources.size)
+        assertEquals(20.0, state.combinedBurn(listOf(Provider.CODEX), day, day).first().values.single()!!, 0.0)
+        assertEquals("providers", state.combinedBurn(listOf(Provider.CLAUDE), day, day).single().unit)
+    }
+
+    @Test fun resizedCalendarAdaptsToBothAxes() {
+        val tall = burnLayout(200f, 280f)
+        val wide = burnLayout(344f, 180f)
+        assertTrue(wide.sidePanel)
+        assertFalse(tall.sidePanel)
+        val minimum = burnLayout(150f, 128f)
+        assertTrue(minimum.compact)
+        assertEquals(5, minimum.columns)
+        assertEquals(2, minimum.rows)
+        assertEquals(day.minusDays(9), minimum.startDate(day))
+        assertEquals(13, burnLayout(700f, 170f).columns)
+        assertEquals(7, tall.rows)
+        assertEquals(1, tall.startDate(day).dayOfWeek.value)
+        for (layout in listOf(tall, wide, minimum, burnLayout(200f, 210f))) {
+            assertEquals(24, layout.chartWidth / layout.columns)
+            assertEquals(24, layout.chartHeight / layout.rows)
+            val last = (day.toEpochDay() - layout.startDate(day).toEpochDay()).toInt()
+            assertEquals(layout.columns - 1, layout.column(last))
+            assertEquals(if (layout.rows == 7) day.dayOfWeek.value - 1 else layout.rows - 1, layout.row(last))
+            val cells = (0..last).map { layout.column(it) to layout.row(it) }
+            assertEquals(cells.size, cells.distinct().size)
+            assertTrue(cells.all { (x, y) -> x in 0 until layout.columns && y in 0 until layout.rows })
+        }
+    }
+
+    @Test fun burnKeepsAllMeasurableWindowsIndependentOfTheQuotaPreview() {
+        val provider = Provider.CLAUDE
+        val live = account.refreshed(snapshot(15, 80.0, 130.0), zone)
+        val state = MonitorState(false, emptyMap(), mapOf(provider to live), emptySet(), emptyMap(),
+            appWindows = mapOf(provider to setOf("short")))
+        assertEquals("short", state.previews(provider).single().id)
+        val windows = state.providerBurn(provider, day, day).associateBy { it.key }
+        assertEquals(setOf("short:%", "weekly:%", "count:tokens"), windows.keys)
+        assertEquals(10.0, windows.getValue("short:%").values.single()!!, 1e-6)
+        assertEquals(0.0, windows.getValue("weekly:%").values.single()!!, 0.0)
+        assertEquals(10.0, windows.getValue("count:tokens").values.single()!!, 0.0)
+    }
+
+    @Test fun anAccountWithoutACounterHasQuotaButNoBurnSeries() {
+        val balance = Allowance("credits", "Credits", "credits", remaining = 5.0)
+        val live = account.copy(reading = Reading(listOf(balance), start))
+        val state = MonitorState(false, emptyMap(), mapOf(Provider.GROK to live), emptySet(), emptyMap())
+        assertEquals(listOf(balance), state.previews(Provider.GROK))
+        assertTrue(state.providerBurn(Provider.GROK, day, day).isEmpty())
+        assertTrue(state.combinedBurn(state.monitoredProviders, day, day).isEmpty())
+    }
+
+    @Test fun overallDemoActivityIncludesDaysOffAcrossAllAccountWindows() {
+        val samples = Provider.entries.associateWith { snapshot(0, 90.0, 120.0) }
+        val state = MonitorState(true, samples, emptyMap(), emptySet(), emptyMap())
+        val activity = state.combinedBurn(state.monitoredProviders, day.minusDays(90), day).single { it.key == "activity" }
+        assertTrue(activity.values.distinct().size > 1)
+        assertTrue(activity.sources.values.all { days -> 0.0 in days && 1.0 in days })
+    }
+
+    @Test fun widgetAndBurnPageShareTheSameDaysAndKeepDemoSeparate() {
         val provider = Provider.CODEX
         val live = account.refreshed(snapshot(15, 80.0, 130.0), zone)
         val state = MonitorState(false, emptyMap(), mapOf(provider to live), setOf(provider), emptyMap())

@@ -41,8 +41,11 @@ android {
         applicationId = "me.nanova.quotaman"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.2.0"
+        versionCode = 22
+        versionName = "0.2.12"
+        if (providers.gradleProperty("liveGrokTest").isPresent) {
+            testInstrumentationRunner = "me.nanova.quotaman.GrokLiveTest"
+        }
         buildConfigField("String", "GITHUB_APP_CLIENT_ID", "\"$githubAppClientId\"")
         buildConfigField("String", "ANTIGRAVITY_OAUTH_CLIENT_ID", "\"$antigravityClientId\"")
         buildConfigField("String", "ANTIGRAVITY_OAUTH_CLIENT_SECRET", "\"$antigravityClientSecret\"")

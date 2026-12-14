@@ -6,15 +6,16 @@ import java.net.URLEncoder
 import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.YearMonth
 import java.time.format.DateTimeParseException
 import java.util.Base64
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
+import me.nanova.quotaman.domain.BillingPeriodUsage
 import me.nanova.quotaman.domain.BrowserApproval
 import me.nanova.quotaman.domain.BrowserConnectResult.Failure
 import me.nanova.quotaman.domain.ConnectionMethod
@@ -24,17 +25,41 @@ import me.nanova.quotaman.domain.Reading
 import org.json.JSONException
 import org.json.JSONObject
 
-internal class GrokAdapter(private val clock: Clock) : ProviderAdapter {
+internal class GrokAdapter(
+    private val clock: Clock,
+    private val get: (String, Map<String, String>) -> Response = { url, headers -> requestJson(url, headers) },
+) : ProviderAdapter {
     override val deviceAuth: DeviceAuth = GrokDeviceAuth(clock)
 
     override val access = ProviderAccess(
         note = "Connect your Grok account to see included usage and the next reset.",
-        url = "https://grok.com/?_s=usage",
+        url = "https://grok.com/dashboard/usage",
         linkLabel = "Open Grok usage",
         methods = listOf(
             ConnectionOption(ConnectionMethod.DEVICE_CODE, "Approve access with your Grok account."),
         ),
     )
+
+    // Look up the existing personal session only when an export needs a second
+    // identifier. The CSV and its email never leave the device.
+    fun verifiedEmail(credential: StoredCredential): String? {
+        val subject = credential.accountId ?: return null
+        if (credential.grokImportIds().isEmpty()) return null
+        return try {
+            val response = get(
+                "https://auth.x.ai/oauth2/userinfo",
+                mapOf("Authorization" to "Bearer ${credential.accessToken}"),
+            )
+            if (response.status != 200) return null
+            val profile = response.json
+            if (profile.string("sub") != subject || profile.opt("email_verified") != true) return null
+            profile.string("email")
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
+        }
+    }
 
     override suspend fun fetch(credential: StoredCredential): FetchResult = withContext(Dispatchers.IO) {
         try {
@@ -43,16 +68,26 @@ internal class GrokAdapter(private val clock: Clock) : ProviderAdapter {
                 put("X-XAI-Token-Auth", "xai-grok-cli")
                 credential.accountId?.let { put("x-userid", it) }
             }
-            val response = requestJson("$PROXY_URL/billing?format=credits", headers)
+            val response = get("$PROXY_URL/billing?format=credits", headers)
             when (response.status) {
-                200 -> {
-                    val reading = readGrokUsage(response.json, clock.instant())
-                        ?: return@withContext FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
-                    val plan = fetchSubscriptionPlan(headers) ?: reading.subscriptionPlan
+                200, 404 -> {
+                    val now = clock.instant()
+                    val credits = if (response.status == 200) readGrokUsage(response.json, now) else null
+                    // Some accounts expose earlier billing cycles only in the original format.
+                    // An optional history lookup must never turn a good quota refresh into a failure.
+                    val fallback = if (credits?.billingHistory.orEmpty().none { it.observedOn == null }) {
+                        optionalJson("billing", headers)?.let { readGrokUsage(it, now) }
+                    } else null
+                    val reading = credits?.copy(billingHistory = credits.billingHistory + fallback?.billingHistory
+                        .orEmpty().filter { it.observedOn == null })
+                        ?: fallback ?: return@withContext FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
+                    val settings = optionalJson("settings", headers)
+                    val plan = settings?.string("subscription_tier_display") ?: settings?.string("subscription_tier")
+                        ?: reading.subscriptionPlan
                     FetchResult.Success(reading.copy(subscriptionPlan = plan))
                 }
                 401 -> FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
-                403, 404 -> FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
+                403 -> FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
                 else -> FetchResult.Failed(AccountStatus.REFRESH_FAILED)
             }
         } catch (_: IOException) {
@@ -62,14 +97,8 @@ internal class GrokAdapter(private val clock: Clock) : ProviderAdapter {
         }
     }
 
-    private fun fetchSubscriptionPlan(headers: Map<String, String>): String? = try {
-        val settings = requestJson("$PROXY_URL/settings", headers)
-        if (settings.status == 200) {
-            val body = settings.json
-            body.string("subscription_tier_display") ?: body.string("subscription_tier")
-        } else {
-            null
-        }
+    private fun optionalJson(path: String, headers: Map<String, String>): JSONObject? = try {
+        get("$PROXY_URL/$path", headers).takeIf { it.status == 200 }?.json
     } catch (_: IOException) {
         null
     } catch (_: JSONException) {
@@ -99,12 +128,13 @@ private class GrokDeviceAuth(private val clock: Clock) : DeviceAuth {
             onApproval(BrowserApproval(code, approvalUrl, "xAI"))
             var authorization: DeviceAuthorization? = null
             while (authorization == null) {
-                delay(interval * 1000)
-                val poll = post(
-                    "/oauth2/token",
-                    "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
-                    "device_code" to deviceCode,
-                )
+                val poll = pollDeviceCode(interval) {
+                    post(
+                        "/oauth2/token",
+                        "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+                        "device_code" to deviceCode,
+                    )
+                }
                 when (poll.oauthError()) {
                     "authorization_pending" -> Unit
                     "slow_down" -> interval += 5
@@ -130,8 +160,8 @@ private class GrokDeviceAuth(private val clock: Clock) : DeviceAuth {
         val accessToken = json.string("access_token")?.takeIf { it.all { char -> char in '!'..'~' } }
             ?: return DeviceAuthorization.Rejected(Failure.UNAVAILABLE)
         val claims = tokenClaims(accessToken)
-        val accountId = when (claims?.string("principal_type")) {
-            "Team", "Organization" -> claims.string("principal_id")
+        val accountId = when (claims?.principalType()) {
+            "team", "organization" -> claims.principalId()
             else -> tokenClaims(json.string("id_token"))?.string("sub") ?: claims?.string("sub")
         } ?: previous?.accountId
         val expiresAt = json.optLong("expires_in").takeIf { it in 1..MAX_EPOCH_SECONDS }
@@ -210,13 +240,57 @@ private fun tokenClaims(token: String?): JSONObject? = runCatching {
 
 private fun JSONObject.string(key: String): String? = (opt(key) as? String)?.takeIf(String::isNotBlank)
 
+// Grok's OIDC client accepts both spellings of these claims.
+private fun JSONObject.principalType() = (string("principal_type") ?: string("principalType"))?.trim()?.lowercase()
+private fun JSONObject.principalId() = string("principal_id") ?: string("principalId")
+
+// The device sign-in subject used for x-userid and a personal billing principal
+// can differ. Do not treat a team member's subject as the team's billing ID.
+internal fun StoredCredential.grokImportIds(): Set<String> {
+    val claims = tokenClaims(accessToken)
+    val type = claims?.principalType()
+    if (type != null && type != "user") return emptySet()
+    return listOfNotNull(
+        accountId,
+        claims?.string("sub"),
+        if (type == "user") claims.principalId() else null,
+    ).mapNotNull { it.grokIdOrNull() }.toSet()
+}
+
 internal fun readGrokUsage(body: JSONObject, fetchedAt: Instant): Reading? {
     val config = body.optJSONObject("config") ?: return null
-    val period = config.optJSONObject("currentPeriod")
-    val reportedPercent = config.optDouble("creditUsagePercent").takeIf { it.isFinite() && it >= 0 }
+    val history = config.optJSONArray("history")
+    val today = fetchedAt.atZone(java.time.ZoneOffset.UTC).toLocalDate()
+    val periods = buildList {
+        if (history != null) for (index in 0 until history.length()) {
+            val row = history.optJSONObject(index)?.billingPeriod() ?: continue
+            if (row.endExclusive > today.minusDays(90) && row.start <= today) add(row)
+        }
+        // Some subscriptions expose only zero-dollar legacy months for past usage.
+        // Keep the latest measured credit percentage for each actual reset window.
+        val current = config.optJSONObject("currentPeriod")
+        val start = parseTimestamp(current?.string("start"))
+        val end = parseTimestamp(current?.string("end"))
+        val percent = config.optDouble("creditUsagePercent")
+        if (start != null && end != null && end.toLocalDate() > start.toLocalDate() &&
+            fetchedAt >= start.toInstant() && fetchedAt < end.toInstant() &&
+            percent.isFinite() && percent >= 0
+        ) {
+            add(BillingPeriodUsage(start.toLocalDate(), end.toLocalDate(),
+                creditUsagePercent = percent, observedOn = fetchedAt.atOffset(start.offset).toLocalDate()))
+        }
+    }
+    val quota = config.grokAllowance()
+    if (quota == null && periods.isEmpty()) return null
+    return Reading(listOfNotNull(quota), fetchedAt, body.string("subscription_tier"), periods)
+}
+
+private fun JSONObject.grokAllowance(): Allowance? {
+    val period = optJSONObject("currentPeriod")
+    val reportedPercent = optDouble("creditUsagePercent").takeIf { it.isFinite() && it >= 0 }
     val usedPercent = reportedPercent ?: run {
-        val capacity = config.cents("monthlyLimit")?.takeIf { it > 0 } ?: return null
-        val used = config.cents("used") ?: return null
+        val capacity = cents("monthlyLimit")?.takeIf { it > 0 } ?: return null
+        val used = cents("used") ?: return null
         100.0 * used / capacity
     }
     val label = when (period?.string("type")) {
@@ -224,9 +298,32 @@ internal fun readGrokUsage(body: JSONObject, fetchedAt: Instant): Reading? {
         "USAGE_PERIOD_TYPE_MONTHLY" -> "Monthly limit"
         else -> if (reportedPercent == null) "Monthly limit" else "Included usage"
     }
-    val reset = parseReset(period?.string("end")) ?: parseReset(config.string("billingPeriodEnd"))
-    val quota = Allowance("build", label, "%", remainingPercent = (100.0 - usedPercent).coerceAtLeast(0.0), resetsAt = reset)
-    return Reading(listOf(quota), fetchedAt, subscriptionPlan = body.string("subscription_tier"))
+    val reset = parseReset(period?.string("end")) ?: parseReset(string("billingPeriodEnd"))
+    return Allowance("build", label, "%", remainingPercent = (100.0 - usedPercent).coerceAtLeast(0.0), resetsAt = reset)
+}
+
+private fun JSONObject.billingPeriod(): BillingPeriodUsage? {
+    val period = optJSONObject("period")
+    val from = parseTimestamp(period?.string("start"))
+    val until = parseTimestamp(period?.string("end"))
+    val (start, end) = if (from != null && until != null) {
+        // Keep the provider's calendar dates even when the device is in a different zone.
+        if (until <= from) return null
+        from.toLocalDate() to until.toLocalDate()
+    } else {
+        val cycle = optJSONObject("billingCycle") ?: return null
+        val year = cycle.optInt("year").takeIf { it in 1..9999 } ?: return null
+        val month = cycle.optInt("month").takeIf { it in 1..12 } ?: return null
+        val first = YearMonth.of(year, month).atDay(1)
+        first to first.plusMonths(1)
+    }
+    if (end <= start) return null
+    val included = cents("includedUsed")
+    val onDemand = cents("onDemandUsed")
+    val total = cents("totalUsed")
+    val percent = optDouble("creditUsagePercent").takeIf { it.isFinite() && it >= 0 }
+    if (included == null && onDemand == null && total == null && percent == null) return null
+    return BillingPeriodUsage(start, end, included, onDemand, total, percent)
 }
 
 private fun JSONObject.cents(key: String): Long? {
@@ -236,8 +333,10 @@ private fun JSONObject.cents(key: String): Long? {
     return amount.optString("val").toLongOrNull()?.takeUnless { it == Long.MIN_VALUE }?.let(::abs)
 }
 
-private fun parseReset(value: String?): Instant? = try {
-    value?.let { OffsetDateTime.parse(it).toInstant() }
+private fun parseReset(value: String?): Instant? = parseTimestamp(value)?.toInstant()
+
+private fun parseTimestamp(value: String?): OffsetDateTime? = try {
+    value?.let { OffsetDateTime.parse(it) }
 } catch (_: DateTimeParseException) {
     null
 }

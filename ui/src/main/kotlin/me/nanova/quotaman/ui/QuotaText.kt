@@ -96,6 +96,7 @@ fun AccountStatus.statusText(): String = when (this) {
     AccountStatus.SIGN_IN_EXPIRED -> "Sign-in expired"
     AccountStatus.REFRESH_FAILED -> "Refresh failed"
     AccountStatus.METRICS_UNAVAILABLE -> "Metrics unavailable"
+    AccountStatus.BILLING_ACCESS_UNAVAILABLE -> "Billing unavailable · Check Plan read access"
 }
 
 internal fun number(value: Double): String =

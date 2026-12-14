@@ -2,6 +2,7 @@ package me.nanova.quotaman.domain
 
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import kotlinx.coroutines.flow.StateFlow
 
 enum class Provider(val label: String) {
@@ -14,7 +15,7 @@ enum class Provider(val label: String) {
 }
 
 enum class UsageKind { INCLUDED, TOTAL, ADDITIONAL, DISCOUNTED }
-enum class AccountStatus { DISCONNECTED, CONNECTED, SIGN_IN_EXPIRED, REFRESH_FAILED, METRICS_UNAVAILABLE }
+enum class AccountStatus { DISCONNECTED, CONNECTED, SIGN_IN_EXPIRED, REFRESH_FAILED, METRICS_UNAVAILABLE, BILLING_ACCESS_UNAVAILABLE }
 enum class QuotaStatus(val label: String) {
     AVAILABLE("Available"), LOW("Low quota"), EXHAUSTED("Exhausted"), UNKNOWN("Remaining unavailable")
 }
@@ -29,6 +30,7 @@ data class Allowance(
     val remainingPercent: Double? = null,
     val resetsAt: Instant? = null,
     val kind: UsageKind = UsageKind.INCLUDED,
+    val windowSeconds: Long? = null,
 ) {
     val left: Double?
         get() = remaining ?: capacity?.let { total -> used?.let { (total - it).coerceAtLeast(0.0) } }
@@ -51,10 +53,15 @@ data class Allowance(
     }
 }
 
+// Optional daily usage is fetched separately from the quota counters.
+enum class TokenReportStatus { RECEIVED, EMPTY, UNAVAILABLE, UNREADABLE }
+
 data class Reading(
     val allowances: List<Allowance>,
     val fetchedAt: Instant,
     val subscriptionPlan: String? = null,
+    val billingHistory: List<BillingPeriodUsage> = emptyList(),
+    val tokenReportStatus: TokenReportStatus? = null,
 ) {
     fun previews(selectedIds: Set<String>?): List<Allowance> {
         val selected = if (selectedIds != null) allowances.filter { it.id in selectedIds } else allowances.filter {
@@ -104,6 +111,8 @@ data class Account(
     val reading: Reading? = null,
     val connectionMethod: ConnectionMethod? = null,
     val burn: BurnHistory = emptyMap(),
+    val dailyReports: Map<LocalDate, DailyReport> = emptyMap(),
+    val grokCsvLink: String? = null,
 )
 
 enum class ConnectionMethod(val title: String, val description: String, val preference: Int) {
@@ -195,7 +204,11 @@ fun WebSignIn.captureSession(rawCookie: String?): String? {
     return header.takeIf { it.length <= 24_576 }
 }
 
-data class BrowserApproval(val code: String, val verificationUrl: String, val siteName: String)
+sealed interface DeviceSignInProgress {
+    data object CheckingQuota : DeviceSignInProgress
+}
+
+data class BrowserApproval(val code: String, val verificationUrl: String, val siteName: String) : DeviceSignInProgress
 
 sealed interface BrowserConnectResult {
     data class Completed(val status: AccountStatus) : BrowserConnectResult
@@ -233,7 +246,7 @@ enum class BatteryWidgetLayout(val label: String) {
 
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
+    val dynamicColor: Boolean = false,
     val refreshIntervalMinutes: Int = 30,
     val lowQuotaThresholdPercent: Int = 20,
     val quotaTextSize: QuotaTextSize = QuotaTextSize.DEFAULT,
@@ -257,6 +270,17 @@ data class MonitorState(
     val appWindows: Map<Provider, Set<String>> = emptyMap(),
     val widgetWindows: Map<Provider, Set<String>> = emptyMap(),
 ) {
+    val monitoredProviders: List<Provider>
+        get() = appOrder.filter { if (demo) it in samples else it in accounts }
+
+    // Preview preferences affect what is shown, not whether the account is usable.
+    fun quotaStatus(provider: Provider, now: Instant): QuotaStatus {
+        if (!demo && accounts[provider]?.status != AccountStatus.CONNECTED) return QuotaStatus.UNKNOWN
+        val current = reading(provider) ?: return QuotaStatus.UNKNOWN
+        if (current.isStale(now, settings.refreshIntervalMinutes)) return QuotaStatus.UNKNOWN
+        return current.primary?.quotaStatus(settings.lowQuotaThresholdPercent) ?: QuotaStatus.UNKNOWN
+    }
+
     fun reading(provider: Provider): Reading? =
         if (demo) samples[provider] else accounts[provider]?.reading
 
@@ -283,13 +307,31 @@ fun List<Provider>.moveProvider(provider: Provider, earlier: Boolean): List<Prov
     }
 }
 
+sealed interface GrokImportResult {
+    data class Imported(val days: Int, val latest: LocalDate, val unchanged: Int = 0) : GrokImportResult
+    enum class EmailCheck { NO_SINGLE_ADDRESS, UNVERIFIED, DIFFERENT }
+    class Review(
+        val connectedId: String,
+        val fileId: String,
+        val days: Int,
+        val first: LocalDate,
+        val latest: LocalDate,
+        val emailCheck: EmailCheck,
+        val confirm: suspend (remember: Boolean) -> GrokImportResult,
+    ) : GrokImportResult
+    data object AccountMismatch : GrokImportResult
+    data object NoMatchingRows : GrokImportResult
+    data object InvalidFile : GrokImportResult
+    data object AccountUnavailable : GrokImportResult
+}
+
 interface QuotaRepository {
     val state: StateFlow<MonitorState>
     val access: Map<Provider, ProviderAccess>
     suspend fun setDemo(enabled: Boolean)
     suspend fun refreshDemo()
     suspend fun connect(provider: Provider, credential: String): AccountStatus
-    suspend fun connectWithDeviceCode(provider: Provider, onApproval: (BrowserApproval) -> Unit): BrowserConnectResult
+    suspend fun connectWithDeviceCode(provider: Provider, onProgress: (DeviceSignInProgress) -> Unit): BrowserConnectResult
     suspend fun connectWithWebSession(provider: Provider, sessionCookie: String, pageUrl: String): AccountStatus
     fun invalidateBrowserSignIns(): Long
     suspend fun startBrowserSignIn(provider: Provider): BrowserSignIn?
@@ -301,6 +343,8 @@ interface QuotaRepository {
     ): BrowserConnectResult
     suspend fun cancelBrowserSignIn(startedBefore: Long)
     suspend fun refresh(provider: Provider)
+    suspend fun importGrokHistory(documentUri: String): GrokImportResult
+    suspend fun forgetGrokCsvLink()
     suspend fun disconnect(provider: Provider)
     suspend fun setWidgetProvider(provider: Provider, visible: Boolean)
     suspend fun setPreviewWindows(provider: Provider, widget: Boolean, windowIds: Set<String>)

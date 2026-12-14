@@ -6,10 +6,13 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
+import me.nanova.quotaman.domain.BillingPeriodUsage
 import me.nanova.quotaman.domain.Allowance
 import me.nanova.quotaman.domain.ConnectionMethod
+import me.nanova.quotaman.domain.DailyReport
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.Reading
+import me.nanova.quotaman.domain.TokenReportStatus
 import me.nanova.quotaman.domain.UsageKind
 import java.security.KeyStore
 import java.time.Instant
@@ -74,7 +77,9 @@ internal class AccountStore(private val preferences: SharedPreferences) {
         val methodName = data.optString("connection_method")
         val method = ConnectionMethod.entries.firstOrNull { it.name == methodName }
             ?: if (methodName.isEmpty()) legacyMethod(provider) else null
-        Account(AccountStatus.valueOf(data.getString("status")), reading, method, decodeBurn(data.optJSONObject("burn")))
+        Account(AccountStatus.valueOf(data.getString("status")), reading, method, decodeBurn(data.optJSONObject("burn")),
+            decodeDailyReports(data.optJSONObject("daily_reports")),
+            grokCsvLink = (data.opt("grok_csv_link") as? String).takeIf { provider == Provider.GROK })
     }.getOrNull()
 
     private fun legacyMethod(provider: Provider): ConnectionMethod? = when (provider) {
@@ -96,6 +101,8 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             .put("reading", account.reading?.let(::encodeReading))
             .put("connection_method", account.connectionMethod?.name)
             .put("burn", encodeBurn(account.burn))
+            .put("daily_reports", encodeDailyReports(account.dailyReports))
+            .put("grok_csv_link", account.grokCsvLink.takeIf { provider == Provider.GROK })
         val accountKey = "account_${provider.name}"
         if (encryptedToken == null) return preferences.edit().putString(accountKey, json.toString()).commit()
 
@@ -130,9 +137,22 @@ internal class AccountStore(private val preferences: SharedPreferences) {
     private fun keyAlias(provider: Provider) = "quota.connection.${provider.name}"
 }
 
-private fun encodeReading(reading: Reading) = JSONObject()
+internal fun encodeReading(reading: Reading) = JSONObject()
     .put("fetched", reading.fetchedAt.toEpochMilli())
     .put("subscription_plan", reading.subscriptionPlan)
+    .put("token_report_status", reading.tokenReportStatus?.name)
+    .put("billing_history", JSONArray().apply {
+        for (period in reading.billingHistory) {
+            put(JSONObject()
+                .put("start", period.start.toString())
+                .put("end", period.endExclusive.toString())
+                .put("included_cents", period.includedCents)
+                .put("on_demand_cents", period.onDemandCents)
+                .put("total_cents", period.totalCents)
+                .put("observed_on", period.observedOn?.toString())
+                .put("credit_usage_percent", period.creditUsagePercent))
+        }
+    })
     .put("allowances", JSONArray().apply {
         reading.allowances.forEach { allowance ->
             put(JSONObject()
@@ -144,11 +164,12 @@ private fun encodeReading(reading: Reading) = JSONObject()
                 .put("capacity", allowance.capacity)
                 .put("percent", allowance.remainingPercent)
                 .put("reset", allowance.resetsAt?.toEpochMilli())
+                .put("window_seconds", allowance.windowSeconds)
                 .put("kind", allowance.kind.name))
         }
     })
 
-private fun decodeReading(data: JSONObject): Reading {
+internal fun decodeReading(data: JSONObject): Reading {
     val rows = data.getJSONArray("allowances")
     val allowances = (0 until rows.length()).map { index ->
         val row = rows.getJSONObject(index)
@@ -163,17 +184,63 @@ private fun decodeReading(data: JSONObject): Reading {
             resetsAt = row.optLong("reset", Long.MIN_VALUE)
                 .takeUnless { it == Long.MIN_VALUE }?.let(Instant::ofEpochMilli),
             kind = UsageKind.valueOf(row.getString("kind")),
+            windowSeconds = row.optLong("window_seconds").takeIf { it > 0 },
         )
     }
     return Reading(
         allowances,
         Instant.ofEpochMilli(data.getLong("fetched")),
         (data.opt("subscription_plan") as? String)?.takeIf(String::isNotBlank),
+        billingHistory = decodeBillingHistory(data.optJSONArray("billing_history")),
+        tokenReportStatus = TokenReportStatus.entries.firstOrNull { it.name == data.optString("token_report_status") },
     )
+}
+
+private fun decodeBillingHistory(rows: JSONArray?): List<BillingPeriodUsage> = buildList {
+    if (rows == null) return@buildList
+    for (index in 0 until rows.length()) {
+        val row = rows.optJSONObject(index) ?: continue
+        val start = runCatching { LocalDate.parse(row.optString("start")) }.getOrNull() ?: continue
+        val end = runCatching { LocalDate.parse(row.optString("end")) }.getOrNull() ?: continue
+        if (end <= start) continue
+        add(BillingPeriodUsage(
+            start, end,
+            row.optLong("included_cents", -1).takeIf { it >= 0 },
+            row.optLong("on_demand_cents", -1).takeIf { it >= 0 },
+            row.optLong("total_cents", -1).takeIf { it >= 0 },
+            row.optDouble("credit_usage_percent").takeIf { it.isFinite() && it >= 0 },
+            (row.opt("observed_on") as? String)?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+        ))
+    }
 }
 
 internal fun encodeBurn(history: BurnHistory) = JSONObject().apply {
     history.forEach { (date, totals) -> put(date.toString(), JSONObject(totals)) }
+}
+
+internal fun encodeDailyReports(reports: Map<LocalDate, DailyReport>) = JSONObject().apply {
+    reports.forEach { (date, report) ->
+        put(date.toString(), JSONObject().put("checked", report.checkedAt.toEpochMilli())
+            .put("values", JSONObject(report.values)))
+    }
+}
+
+internal fun decodeDailyReports(json: JSONObject?): Map<LocalDate, DailyReport> = buildMap {
+    if (json == null) return@buildMap
+    for (key in json.keys()) {
+        val date = runCatching { LocalDate.parse(key) }.getOrNull() ?: continue
+        val row = json.optJSONObject(key) ?: continue
+        val checked = row.optLong("checked").takeIf { it > 0 } ?: continue
+        val values = row.optJSONObject("values") ?: continue
+        put(date, DailyReport(Instant.ofEpochMilli(checked), decodeCounters(values)))
+    }
+}
+
+private fun decodeCounters(row: JSONObject): Map<String, Double> = buildMap {
+    for (id in row.keys()) {
+        val amount = row.optDouble(id)
+        if (amount.isFinite() && amount >= 0) put(id, amount)
+    }
 }
 
 internal fun decodeBurn(json: JSONObject?): BurnHistory = buildMap {
@@ -181,11 +248,6 @@ internal fun decodeBurn(json: JSONObject?): BurnHistory = buildMap {
     for (key in json.keys()) {
         val date = runCatching { LocalDate.parse(key) }.getOrNull() ?: continue
         val row = json.optJSONObject(key) ?: continue
-        put(date, buildMap {
-            for (id in row.keys()) {
-                val amount = row.optDouble(id)
-                if (amount.isFinite() && amount >= 0) put(id, amount)
-            }
-        })
+        put(date, decodeCounters(row))
     }
 }

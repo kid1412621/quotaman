@@ -1,12 +1,15 @@
 package me.nanova.quotaman.data
 
 import android.content.Context
+import android.net.Uri
+import me.nanova.quotaman.domain.GrokImportResult
+import me.nanova.quotaman.domain.withGrokTokens
 import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.AlertPreferences
 import me.nanova.quotaman.domain.AppSettings
 import me.nanova.quotaman.domain.BatteryWidgetLayout
-import me.nanova.quotaman.domain.BrowserApproval
+import me.nanova.quotaman.domain.DeviceSignInProgress
 import me.nanova.quotaman.domain.BrowserCallback
 import me.nanova.quotaman.domain.BrowserConnectResult
 import me.nanova.quotaman.domain.BrowserSignIn
@@ -27,6 +30,9 @@ import me.nanova.quotaman.domain.moveProvider
 import me.nanova.quotaman.domain.parseProviderOrder
 import java.time.Clock
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.io.IOException
+import org.json.JSONException
 import me.nanova.quotaman.domain.refreshed
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -49,9 +55,12 @@ class AndroidQuotaRepository(
     antigravityClientId: String = "",
     antigravityClientSecret: String = "",
 ) : QuotaRepository {
+    private val contentResolver = context.contentResolver
     private val preferences = context.getSharedPreferences("quotaman", Context.MODE_PRIVATE)
     private val accounts = AccountStore(preferences)
-    private val adapters = providerAdapters(clock, githubClientId, antigravityClientId, antigravityClientSecret)
+    private val copilot = CopilotAdapter(clock, githubClientId)
+    private val grok = GrokAdapter(clock)
+    private val adapters = providerAdapters(clock, copilot, grok, antigravityClientId, antigravityClientSecret)
     private val locks = Provider.entries.associateWith { Mutex() }
     private val orderLock = Mutex()
     private val pendingOAuth = mutableMapOf<Provider, PendingOAuth>()
@@ -90,7 +99,7 @@ class AndroidQuotaRepository(
                 themeMode = ThemeMode.entries.firstOrNull {
                     it.name == preferences.getString("theme_mode", null)
                 } ?: ThemeMode.SYSTEM,
-                dynamicColor = preferences.getBoolean("dynamic_color", true),
+                dynamicColor = preferences.getBoolean("dynamic_color", AppSettings().dynamicColor),
                 refreshIntervalMinutes = preferences.getInt("refresh_interval_minutes", 30).coerceIn(15, 120),
                 lowQuotaThresholdPercent = preferences.getInt("low_quota_threshold", 20).coerceIn(5, 50),
                 quotaTextSize = QuotaTextSize.entries.firstOrNull {
@@ -152,16 +161,13 @@ class AndroidQuotaRepository(
 
     override suspend fun connectWithDeviceCode(
         provider: Provider,
-        onApproval: (BrowserApproval) -> Unit,
+        onProgress: (DeviceSignInProgress) -> Unit,
     ): BrowserConnectResult {
         val auth = adapters.getValue(provider).deviceAuth ?: return BrowserConnectResult.Failure.UNAVAILABLE
         val attempt = beginConnection(provider)
-        return when (val authorization = auth.authorize(onApproval)) {
-            is DeviceAuthorization.Rejected -> authorization.reason
-            is DeviceAuthorization.Authorized -> withContext(Dispatchers.IO) {
-                BrowserConnectResult.Completed(
-                    saveConnection(provider, attempt, ConnectionMethod.DEVICE_CODE, authorization.credential)
-                )
+        return auth.connectDevice(onProgress) { credential ->
+            withContext(Dispatchers.IO) {
+                saveConnection(provider, attempt, ConnectionMethod.DEVICE_CODE, credential)
             }
         }
     }
@@ -296,8 +302,15 @@ class AndroidQuotaRepository(
                     val saved = result.credential ?: credential
                     val encrypted = accounts.encrypt(provider, saved) ?: return@withLock AccountStatus.REFRESH_FAILED
                     coroutineContext.ensureActive()
-                    val account = Account(AccountStatus.CONNECTED, result.reading, method)
+                    val existing = state.value.accounts[provider]?.takeIf {
+                        accounts.credential(provider)?.matchesBurnAccount(provider, saved) == true
+                    }
+                    val baseline = existing?.copy(connectionMethod = method)
+                        ?: Account(AccountStatus.CONNECTED, connectionMethod = method)
+                    val account = baseline.applyReading(provider, result)
                     if (!accounts.writeAccount(provider, account, encrypted)) return@withLock AccountStatus.REFRESH_FAILED
+                    // Also invalidate history jobs that began while the sign-in prompt was open.
+                    connectionAttempts[provider] = attempt + 1
                     mutableState.update { it.copy(accounts = it.accounts + (provider to account)) }
                     AccountStatus.CONNECTED
                 }
@@ -314,12 +327,125 @@ class AndroidQuotaRepository(
             val encrypted = replacement?.let { accounts.encrypt(provider, it) }
             if (replacement != null && encrypted == null) return@withLock
             val account = when (result) {
-                is FetchResult.Success -> previous.refreshed(result.reading, ZoneId.systemDefault())
+                is FetchResult.Success -> previous.applyReading(provider, result)
                 is FetchResult.Failed -> previous.copy(status = result.status)
             }
             if (accounts.writeAccount(provider, account, encrypted)) {
                 mutableState.update { it.copy(accounts = it.accounts + (provider to account)) }
             }
+        }
+    }
+
+    private fun Account.applyReading(provider: Provider, result: FetchResult.Success): Account {
+        val zone = if (provider == Provider.COPILOT) ZoneOffset.UTC else ZoneId.systemDefault()
+        return refreshed(result.reading, zone, result.dailyTokens)
+    }
+
+    override suspend fun importGrokHistory(documentUri: String): GrokImportResult = withContext(Dispatchers.IO) {
+        val provider = Provider.GROK
+        val lock = locks.getValue(provider)
+        val (attempt, ids, remembered) = lock.withLock {
+            val account = state.value.takeUnless { it.demo }?.accounts?.get(provider)
+                ?: return@withContext GrokImportResult.AccountUnavailable
+            val ids = accounts.credential(provider)?.grokImportIds().orEmpty()
+            if (ids.isEmpty()) return@withContext GrokImportResult.AccountUnavailable
+            Triple(connectionAttempts.getValue(provider), ids, account.grokCsvLink)
+        }
+        val zone = ZoneId.systemDefault()
+        val today = clock.instant().atZone(zone).toLocalDate()
+        val parsed = try {
+            val uri = Uri.parse(documentUri)
+            require(uri.scheme == "content")
+            requireNotNull(contentResolver.openInputStream(uri)).reader(Charsets.UTF_8).use {
+                readGrokTokens(it, ids, today, zone)
+            }
+        } catch (_: GrokAccountMismatch) {
+            return@withContext GrokImportResult.AccountMismatch
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withContext GrokImportResult.InvalidFile
+        }
+        parsed.importOrReview(ids.first().maskedGrokId(), remembered, verifiedEmail = {
+            lock.withLock {
+                val account = state.value.takeUnless { it.demo }?.accounts?.get(provider) ?: return@withLock null
+                if (connectionAttempts[provider] != attempt) return@withLock null
+                var credential = accounts.credential(provider) ?: return@withLock null
+                if (credential.grokImportIds() != ids) return@withLock null
+                if (credential.expiresAt?.isBefore(clock.instant().plusSeconds(30)) == true) {
+                    if (credential.refreshToken == null) return@withLock null
+                    val renewed = renewCredential(provider, account, grok, credential)
+                    credential = (renewed as? DeviceAuthorization.Authorized)?.credential ?: return@withLock null
+                    if (credential.grokImportIds() != ids) return@withLock null
+                }
+                grok.verifiedEmail(credential)
+            }
+        }) { days, newLink ->
+            // Recheck the connection after the picker or review dialog. Commit the
+            // previewed totals directly, without reopening a potentially changed file.
+            withContext(Dispatchers.IO) {
+                lock.withLock {
+                    val account = state.value.takeUnless { it.demo }?.accounts?.get(provider)
+                    if (account == null || account.grokCsvLink != remembered || connectionAttempts[provider] != attempt ||
+                        accounts.credential(provider)?.grokImportIds() != ids
+                    ) return@withLock GrokImportResult.AccountUnavailable
+                    val updated = account.withGrokTokens(days, today)
+                        .copy(grokCsvLink = newLink ?: remembered)
+                    if (updated != account) saveGrokImport(updated)
+                    val unchanged = days.keys.count { account.burn[it] == updated.burn[it] }
+                    GrokImportResult.Imported(days.size, days.keys.max(), unchanged)
+                }
+            }
+        }
+    }
+
+    override suspend fun forgetGrokCsvLink(): Unit = withContext(Dispatchers.IO) {
+        locks.getValue(Provider.GROK).withLock {
+            val account = state.value.accounts[Provider.GROK] ?: return@withLock
+            if (account.grokCsvLink != null) saveGrokImport(account.copy(grokCsvLink = null))
+        }
+    }
+
+    private fun saveGrokImport(account: Account) {
+        if (!accounts.writeAccount(Provider.GROK, account)) throw IOException("Could not save Grok history")
+        mutableState.update { it.copy(accounts = it.accounts + (Provider.GROK to account)) }
+    }
+
+    private fun liveCopilot(): Account? = state.value.takeUnless { it.demo }?.accounts?.get(Provider.COPILOT)
+        ?.takeIf { it.status == AccountStatus.CONNECTED }
+
+    fun needsCopilotHistory() = !liveCopilot()?.pendingCopilotDates(clock.instant()).isNullOrEmpty()
+
+    // Fetch outside the account lock. Commit each completed day to the current
+    // account only while this connection is still active. Stop on replacement.
+    suspend fun syncCopilotHistory(): Boolean = withContext(Dispatchers.IO) {
+        val provider = Provider.COPILOT
+        val lock = locks.getValue(provider)
+        val (attempt, credential, dates) = lock.withLock {
+            val account = liveCopilot() ?: return@withContext true
+            val credential = accounts.credential(provider) ?: return@withContext true
+            Triple(connectionAttempts.getValue(provider), credential, account.pendingCopilotDates(clock.instant()))
+        }
+        try {
+            copilot.importHistory(credential, dates) { date, values ->
+                lock.withLock {
+                    if (connectionAttempts[provider] != attempt) return@withLock false
+                    val account = liveCopilot() ?: return@withLock false
+                    val updated = account.withCopilotReport(date, values, clock.instant())
+                    if (!accounts.writeAccount(provider, updated)) throw IOException("Could not save daily report")
+                    mutableState.update { it.copy(accounts = it.accounts + (provider to updated)) }
+                    true
+                }
+            }
+            // A replacement may have requested work while this unique job was still running.
+            lock.withLock { connectionAttempts[provider] == attempt || !needsCopilotHistory() }
+        } catch (failure: HttpFailure) {
+            // Authentication and permission errors are handled by the regular refresh.
+            failure.code < 500 && failure.code != 429
+        } catch (_: IOException) {
+            false
+        } catch (_: JSONException) {
+            true
         }
     }
 

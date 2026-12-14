@@ -74,7 +74,7 @@ internal fun ConnectionSheet(
                     account.reading?.subscriptionPlan?.let { SubscriptionPlanBadge(it) }
                     Text(account.status.statusText(), style = MaterialTheme.typography.labelLarge)
                     if (account.burn.isNotEmpty()) {
-                        Text("Signing in again starts a new daily burn history.", style = MaterialTheme.typography.bodyMedium)
+                        Text("Signing in again can reset local burn history if the account can’t be matched.", style = MaterialTheme.typography.bodyMedium)
                     }
                     if (current != null) {
                         MethodTitle("Via ${current.title.lowercase()}", recommended = current == recommended)

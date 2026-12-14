@@ -27,6 +27,34 @@ class GeminiAccountTest {
 class ReadingTest {
     private val now = Instant.parse("2026-12-07T04:00:00Z")
 
+    @Test fun quotaAndBurnFollowTheSameAccountOrderEvenWithoutAReading() {
+        val sample = Reading(emptyList(), now)
+        val order = listOf(Provider.GROK, Provider.GEMINI, Provider.CODEX)
+        val state = MonitorState(false, mapOf(Provider.GEMINI to sample), mapOf(
+            Provider.CODEX to Account(AccountStatus.CONNECTED, sample),
+            Provider.GROK to Account(AccountStatus.REFRESH_FAILED),
+        ), emptySet(), emptyMap(), appOrder = order)
+        assertEquals(listOf(Provider.GROK, Provider.CODEX), state.monitoredProviders)
+        assertEquals(listOf(Provider.GEMINI), state.copy(demo = true).monitoredProviders)
+        assertTrue(state.copy(accounts = emptyMap()).monitoredProviders.isEmpty())
+    }
+
+    @Test fun hiddenLimitsStillDetermineReadinessAndStaleAccountsAreUnknown() {
+        val provider = Provider.CODEX
+        val reading = Reading(listOf(
+            Allowance("session", "Session", "%", remainingPercent = 75.0),
+            Allowance("weekly", "Weekly", "%", remainingPercent = 25.0),
+        ), now)
+        val account = Account(AccountStatus.CONNECTED, reading)
+        val state = MonitorState(false, emptyMap(), mapOf(provider to account), emptySet(), emptyMap(),
+            appWindows = mapOf(provider to setOf("session")), settings = AppSettings(lowQuotaThresholdPercent = 30))
+        assertEquals(QuotaStatus.AVAILABLE, state.previews(provider).single().quotaStatus)
+        assertEquals(QuotaStatus.LOW, state.quotaStatus(provider, now))
+        assertEquals(QuotaStatus.UNKNOWN, state.quotaStatus(provider, now.plusSeconds(1800)))
+        val expired = state.copy(accounts = mapOf(provider to account.copy(status = AccountStatus.SIGN_IN_EXPIRED)))
+        assertEquals(QuotaStatus.UNKNOWN, expired.quotaStatus(provider, now))
+    }
+
     @Test fun previewDefaultsToFiveHoursAndHonorsSelection() {
         val weekly = Allowance("weekly", "Weekly", "%", remainingPercent = 10.0)
         val short = Allowance("short", "5-hour window", "%", remainingPercent = 80.0)

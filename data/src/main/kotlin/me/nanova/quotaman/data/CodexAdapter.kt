@@ -9,6 +9,7 @@ import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.ConnectionOption
 import me.nanova.quotaman.domain.ProviderAccess
 import me.nanova.quotaman.domain.Reading
+import me.nanova.quotaman.domain.TokenReportStatus
 import me.nanova.quotaman.domain.SESSION_USER_AGENT
 import me.nanova.quotaman.domain.WebSignIn
 import me.nanova.quotaman.domain.acceptsCookie
@@ -16,8 +17,9 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
@@ -73,9 +75,8 @@ internal class CodexAdapter(private val clock: Clock) : ProviderAdapter {
             )
             when (val usage = fetchUsage(bearer, cookie = refreshed)) {
                 is FetchResult.Failed -> usage
-                is FetchResult.Success -> FetchResult.Success(
-                    usage.reading,
-                    bearer.takeIf { refreshed != cookie || bearer.accountId != credential.accountId },
+                is FetchResult.Success -> usage.copy(
+                    credential = bearer.takeIf { refreshed != cookie || bearer.accountId != credential.accountId },
                 )
             }
         } catch (_: IOException) {
@@ -97,7 +98,7 @@ internal class CodexAdapter(private val clock: Clock) : ProviderAdapter {
                 200 -> {
                     val reading = readCodexUsage(response.json, clock.instant())
                     if (reading.allowances.isEmpty()) FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
-                    else FetchResult.Success(reading)
+                    else reading.withCodexProfile(fetchTokenProfile(credential, cookie))
                 }
                 401 -> FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
                 403, 404 -> FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
@@ -111,7 +112,54 @@ internal class CodexAdapter(private val clock: Clock) : ProviderAdapter {
     }
 }
 
-private class CodexDeviceAuth(private val clock: Clock) : DeviceAuth {
+// Profile access is optional. Quota refresh must still succeed without it.
+private fun fetchTokenProfile(credential: StoredCredential, cookie: String?): Response? =
+    try {
+        request(
+            "https://chatgpt.com/backend-api/wham/profiles/me",
+            credential = credential,
+            cookie = cookie,
+            userAgent = if (cookie == null) null else SESSION_USER_AGENT,
+            revalidate = true,
+        )
+    } catch (_: IOException) {
+        null
+    }
+
+internal fun Reading.withCodexProfile(response: Response?): FetchResult.Success {
+    if (response?.status != 200) {
+        return FetchResult.Success(copy(tokenReportStatus = TokenReportStatus.UNAVAILABLE))
+    }
+    val profile = try { response.json } catch (_: JSONException) { null }
+    val stats = profile?.optJSONObject("stats")
+    val tokens = profile?.let(::readCodexDailyTokens).orEmpty()
+    val status = when {
+        tokens.isNotEmpty() -> TokenReportStatus.RECEIVED
+        stats != null && (stats.isNull("daily_usage_buckets") ||
+            stats.optJSONArray("daily_usage_buckets")?.length() == 0) -> TokenReportStatus.EMPTY
+        else -> TokenReportStatus.UNREADABLE
+    }
+    return FetchResult.Success(copy(tokenReportStatus = status), dailyTokens = tokens)
+}
+
+internal fun readCodexDailyTokens(profile: JSONObject): Map<LocalDate, Long> = buildMap {
+    val buckets = profile.optJSONObject("stats")?.optJSONArray("daily_usage_buckets") ?: return@buildMap
+    for (index in 0 until buckets.length()) {
+        val bucket = buckets.optJSONObject(index) ?: continue
+        val tokens = bucket.optString("tokens").trim().toLongOrNull()?.takeIf { it >= 0 } ?: continue
+        val day = try {
+            LocalDate.parse(bucket.optString("start_date").trim().substringBefore('T'))
+        } catch (_: DateTimeParseException) {
+            continue
+        }
+        put(day, tokens)
+    }
+}
+
+internal class CodexDeviceAuth(
+    private val clock: Clock,
+    private val post: (String, String, String) -> Response = { url, body, type -> request(url, body, type) },
+) : DeviceAuth {
     override suspend fun authorize(onApproval: (BrowserApproval) -> Unit): DeviceAuthorization = authRequest {
         val initial = postDevice("usercode", JSONObject().put("client_id", CLIENT_ID))
         if (initial.status !in 200..299) return@authRequest initial.rejection()
@@ -125,8 +173,7 @@ private class CodexDeviceAuth(private val clock: Clock) : DeviceAuth {
             val poll = JSONObject().put("device_auth_id", deviceId).put("user_code", userCode)
             var result: Response
             do {
-                delay(interval * 1000)
-                result = postDevice("token", poll)
+                result = pollDeviceCode(interval) { postDevice("token", poll) }
             } while (result.status == 403 || result.status == 404)
             result
         } ?: return@authRequest DeviceAuthorization.Rejected(Failure.EXPIRED)
@@ -142,7 +189,7 @@ private class CodexDeviceAuth(private val clock: Clock) : DeviceAuth {
         val form = fields.entries.joinToString("&") { (name, value) ->
             "$name=${URLEncoder.encode(value, "UTF-8")}"
         }
-        parseToken(request("$ISSUER/oauth/token", form, "application/x-www-form-urlencoded"))
+        parseToken(post("$ISSUER/oauth/token", form, "application/x-www-form-urlencoded"))
     }
 
     override suspend fun renew(credential: StoredCredential): DeviceAuthorization = authRequest {
@@ -150,7 +197,7 @@ private class CodexDeviceAuth(private val clock: Clock) : DeviceAuth {
             .put("client_id", CLIENT_ID)
             .put("grant_type", "refresh_token")
             .put("refresh_token", credential.refreshToken)
-        parseToken(request("$ISSUER/oauth/token", json.toString(), "application/json"), credential)
+        parseToken(post("$ISSUER/oauth/token", json.toString(), "application/json"), credential)
     }
 
     private fun parseToken(response: Response, previous: StoredCredential? = null): DeviceAuthorization {
@@ -184,7 +231,7 @@ private class CodexDeviceAuth(private val clock: Clock) : DeviceAuth {
         }
 
     private fun postDevice(endpoint: String, json: JSONObject): Response =
-        request("$ISSUER/api/accounts/deviceauth/$endpoint", json.toString(), "application/json")
+        post("$ISSUER/api/accounts/deviceauth/$endpoint", json.toString(), "application/json")
 
     private fun accountId(claims: JSONObject?): String? = claims?.optJSONObject("https://api.openai.com/auth")
         ?.optString("chatgpt_account_id")?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }
@@ -255,6 +302,7 @@ private fun windows(bucket: JSONObject, id: String, group: String?): List<Allowa
             unit = "%",
             remainingPercent = (100.0 - usage).coerceAtLeast(0.0),
             resetsAt = window.optLong("reset_at").takeIf { it in 1..MAX_EPOCH_SECONDS }?.let(Instant::ofEpochSecond),
+            windowSeconds = duration.takeIf { it > 0 },
         )
     }
 
@@ -276,8 +324,10 @@ private fun request(
     credential: StoredCredential? = null,
     cookie: String? = null,
     userAgent: String? = null,
+    revalidate: Boolean = false,
 ): Response {
     val headers = buildMap {
+        if (revalidate) put("Cache-Control", "no-cache")
         if (credential != null) {
             put("Authorization", "Bearer ${credential.accessToken}")
             credential.accountId?.let { put("ChatGPT-Account-ID", it) }

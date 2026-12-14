@@ -1,7 +1,13 @@
 package me.nanova.quotaman
 
 import android.app.Application
+import android.content.Context
 import androidx.glance.appwidget.updateAll
+import androidx.work.BackoffPolicy
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkerParameters
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -45,9 +51,28 @@ class QuotaApplication : Application() {
     }
 
     suspend fun publish() {
+        if (repository.needsCopilotHistory()) {
+            WorkManager.getInstance(this).enqueueUniqueWork(
+                "copilot-daily-usage",
+                ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<CopilotHistoryWorker>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                    .build(),
+            )
+        }
         alerts.update()
         QuotaWidget().updateAll(this)
         QuotaBatteryWidget().updateAll(this)
         BurnWidget().updateAll(this)
+    }
+}
+
+class CopilotHistoryWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as QuotaApplication
+        val complete = app.repository.syncCopilotHistory()
+        BurnWidget().updateAll(app)
+        return if (complete || runAttemptCount >= 2) Result.success() else Result.retry()
     }
 }

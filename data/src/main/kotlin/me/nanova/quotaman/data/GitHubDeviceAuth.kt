@@ -9,7 +9,6 @@ import java.time.Clock
 import java.time.Instant
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
@@ -46,12 +45,13 @@ internal class GitHubDeviceAuth(private val clientId: String, private val clock:
         withTimeoutOrNull(expiresIn * 1000) {
             var authorization: DeviceAuthorization? = null
             while (authorization == null) {
-                delay(interval.coerceAtMost(expiresIn) * 1000)
-                val result = post(
-                    "/login/oauth/access_token",
-                    "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
-                    "device_code" to deviceCode,
-                )
+                val result = pollDeviceCode(interval.coerceAtMost(expiresIn)) {
+                    post(
+                        "/login/oauth/access_token",
+                        "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+                        "device_code" to deviceCode,
+                    )
+                }
                 when (result.optString("error")) {
                     "authorization_pending" -> Unit
                     "slow_down" -> interval = maxOf(interval + 5, result.optLong("interval", 0))
@@ -67,14 +67,15 @@ internal class GitHubDeviceAuth(private val clientId: String, private val clock:
             "/login/oauth/access_token",
             "grant_type" to "refresh_token",
             "refresh_token" to requireNotNull(credential.refreshToken),
-        ))
+        ), credential.accountId)
     }
 
-    private fun parseToken(json: JSONObject): DeviceAuthorization = when (json.optString("error")) {
+    private fun parseToken(json: JSONObject, accountId: String? = null): DeviceAuthorization = when (json.optString("error")) {
         "" -> DeviceAuthorization.Authorized(
             StoredCredential(
                 accessToken = json.getString("access_token"),
                 refreshToken = json.optString("refresh_token").takeIf { it.startsWith("ghr_") },
+                accountId = accountId,
                 expiresAt = json.optLong("expires_in").takeIf { it > 0 }?.let { clock.instant().plusSeconds(it) },
             )
         )

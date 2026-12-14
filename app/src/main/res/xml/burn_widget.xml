@@ -1,6 +1,6 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="220dp" android:minHeight="160dp"
-    android:minResizeWidth="180dp" android:minResizeHeight="150dp"
+    android:minResizeWidth="150dp" android:minResizeHeight="128dp"
     android:targetCellWidth="4" android:targetCellHeight="3"
     android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
     android:updatePeriodMillis="1800000" android:description="@string/burn_widget_description"

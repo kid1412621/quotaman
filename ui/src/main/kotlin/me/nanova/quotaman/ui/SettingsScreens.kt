@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -59,6 +60,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.nanova.quotaman.domain.AlertPreferences
 import me.nanova.quotaman.domain.BatteryWidgetLayout
 import me.nanova.quotaman.domain.ConnectionMethod
+import me.nanova.quotaman.domain.BrowserApproval
+import me.nanova.quotaman.domain.DeviceSignInProgress
 import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.ProgressBarStyle
 import me.nanova.quotaman.domain.Provider
@@ -87,12 +90,12 @@ internal fun SettingsList(content: LazyListScope.() -> Unit) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AccountsScreen(
-    state: MonitorState, access: Map<Provider, ProviderAccess>, now: Instant, connecting: Boolean,
+    state: MonitorState, access: Map<Provider, ProviderAccess>, connecting: Boolean,
     model: MonitorViewModel, openUrl: (String) -> Unit, openApprovalUrl: (String) -> Unit,
     requestNotifications: () -> Unit,
 ) {
     val connectionError by model.connectionError.collectAsStateWithLifecycle()
-    val approval by model.browserApproval.collectAsStateWithLifecycle()
+    val deviceProgress by model.deviceProgress.collectAsStateWithLifecycle()
     val browserSignIn by model.browserSignIn.collectAsStateWithLifecycle()
     val connectedProvider by model.connectedProvider.collectAsStateWithLifecycle()
     var connectProvider by rememberSaveable { mutableStateOf<Provider?>(null) }
@@ -100,7 +103,6 @@ internal fun AccountsScreen(
     var managingConnection by rememberSaveable { mutableStateOf(false) }
     var connectionMethod by rememberSaveable { mutableStateOf<ConnectionMethod?>(null) }
     var openedBrowser by rememberSaveable { mutableStateOf(false) }
-    var reorder by rememberSaveable { mutableStateOf(false) }
     var disconnectProvider by remember { mutableStateOf<Provider?>(null) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -120,15 +122,24 @@ internal fun AccountsScreen(
     }
     SettingsList {
         item { SectionTitle("Accounts") }
-        item {
-            SettingsCard {
-                OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { reorder = true }) { Text("Reorder app providers") }
+        if (state.demo) {
+            item {
+                Text(
+                    "Quota and Burn show demo data. Accounts shows your real connections. Connecting an account turns off demo mode.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
-        items(state.appOrder.size, key = { state.appOrder[it].name }) { index ->
-            val provider = state.appOrder[index]
+        val (saved, available) = state.appOrder.partition { it in state.accounts }
+        val providers = saved + available
+        items(providers.size, key = { providers[it].name }) { index ->
+            val provider = providers[index]
             val account = state.accounts[provider]
             val providerAccess = access.getValue(provider)
+            if (index == saved.size && saved.isNotEmpty()) {
+                Text("Add an account", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = MdSpacing.xs))
+            }
             SettingsCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProviderMark(provider)
@@ -141,12 +152,6 @@ internal fun AccountsScreen(
                 )
                 account?.connectionMethod?.let { method ->
                     Text("Via ${method.title.lowercase()}", style = MaterialTheme.typography.bodyMedium)
-                }
-                account?.reading?.let {
-                    Text(
-                        it.updatedText(now, state.settings.refreshIntervalMinutes),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
                 if (account == null) Text(providerAccess.note, style = MaterialTheme.typography.bodyMedium)
                 if (account != null || providerAccess.canConnect) {
@@ -161,10 +166,6 @@ internal fun AccountsScreen(
                         Text(providerAccess.linkLabel)
                     }
                 }
-                val reading = state.reading(provider)
-                if (!reading?.allowances.isNullOrEmpty()) {
-                    PreviewWindowToggles(state, model, provider, widget = false)
-                }
                 if (account != null) {
                     val alerts = state.alerts[provider] ?: AlertPreferences()
                     Text("Notifications", style = MaterialTheme.typography.titleMedium)
@@ -178,11 +179,6 @@ internal fun AccountsScreen(
                     }
                 }
             }
-        }
-    }
-    if (reorder) {
-        ProviderOrderDialog("App provider order", state.appOrder, { reorder = false }) { order ->
-            model.setProviderOrder(ProviderOrderTarget.APP, order)
         }
     }
     connectProvider?.takeIf { connectionMethod == null }?.let { provider ->
@@ -234,7 +230,7 @@ internal fun AccountsScreen(
             model.cancelConnection()
             connectProvider = null
         }
-        val code = approval
+        val code = deviceProgress as? BrowserApproval
         val action = if (provider in state.accounts) "Reconnect" else "Connect"
         AlertDialog(
             onDismissRequest = close,
@@ -250,6 +246,9 @@ internal fun AccountsScreen(
                         OutlinedSecureTextField(
                             state = credential,
                             label = { Text(prompt.label) },
+                            trailingIcon = {
+                                PasteButton(!connecting) { credential.setTextAndPlaceCursorAtEnd(it) }
+                            },
                             modifier = Modifier.fillMaxWidth().semantics {
                                 // Keep the accessibility text masked as well as the rendered field.
                                 editableText = AnnotatedString("•".repeat(credential.text.length))
@@ -267,6 +266,7 @@ internal fun AccountsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !connecting,
                             label = { Text("Sign-in code") },
+                            trailingIcon = { PasteButton(!connecting) { browserCode.value = it } },
                             singleLine = true,
                         )
                         TextButton(
@@ -284,7 +284,7 @@ internal fun AccountsScreen(
                     } else {
                         when {
                             code != null -> {
-                                Text("Enter or confirm this code on ${code.siteName} and approve access. Return here when you’re done.")
+                                Text("Enter or confirm this code on ${code.siteName} and approve access. If the page stays open after approval, close it to return here.")
                                 Surface(
                                     color = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -297,6 +297,8 @@ internal fun AccountsScreen(
                                     )
                                 }
                             }
+                            deviceProgress == DeviceSignInProgress.CheckingQuota ->
+                                Text("Device approved. Checking quota access…")
                             connecting -> Text("Requesting a sign-in code…")
                         }
                     }
@@ -326,7 +328,7 @@ internal fun AccountsScreen(
                     code != null -> Button(shapes = ButtonDefaults.shapes(), onClick = {
                         scope.launch {
                             clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("${code.siteName} approval code", code.code)))
-                            openApprovalUrl(code.verificationUrl)
+                            if (model.deviceProgress.value == code) openApprovalUrl(code.verificationUrl)
                         }
                     }) { Text("Copy code and open ${code.siteName}") }
                     !connecting -> Button(shapes = ButtonDefaults.shapes(), onClick = { model.connectWithDeviceCode(provider) }) { Text("Get a sign-in code") }
@@ -412,7 +414,7 @@ internal fun WidgetSettings(
         item {
             SettingsCard {
                 Text("Daily burn", style = MaterialTheme.typography.titleLarge)
-                Text("Tap the provider or window on the widget to switch it. Tap the calendar to open the provider.")
+                Text("With multiple accounts enabled, tap the name to switch accounts or see Overall. Tap the metric to change it or the chart to open Burn.")
                 if (pinBurnWidget != null) {
                     FilledTonalButton(onClick = pinBurnWidget, shapes = ButtonDefaults.shapes()) { Text("Add daily burn widget") }
                 } else {
@@ -758,11 +760,14 @@ private fun <T> DisplayChoice(title: String, selected: T, choices: List<T>, labe
 }
 
 @Composable
-private fun PreviewWindowToggles(state: MonitorState, model: MonitorViewModel, provider: Provider, widget: Boolean) {
+internal fun PreviewWindowToggles(state: MonitorState, model: MonitorViewModel, provider: Provider, widget: Boolean) {
     val allowances = state.reading(provider)?.allowances.orEmpty()
     val selected = state.previews(provider, widget).map { it.id }.toSet()
-    Text(if (widget) "Widget windows" else "Home windows", style = MaterialTheme.typography.titleMedium)
-    Text("Choose at least one window.", style = MaterialTheme.typography.bodySmall)
+    Text(if (widget) "Widget windows" else "Show on Quota", style = MaterialTheme.typography.titleMedium)
+    Text(
+        if (widget) "Choose at least one window." else "Choose at least one window. Hiding a limit won’t change account status.",
+        style = MaterialTheme.typography.bodySmall,
+    )
     allowances.forEach { allowance ->
         val checked = allowance.id in selected
         Toggle(allowance.displayLabel(), null, checked, enabled = !checked || selected.size > 1) { enabled ->
@@ -773,7 +778,7 @@ private fun PreviewWindowToggles(state: MonitorState, model: MonitorViewModel, p
 }
 
 @Composable
-private fun ProviderOrderDialog(
+internal fun ProviderOrderDialog(
     title: String,
     order: List<Provider>,
     onClose: () -> Unit,
@@ -904,8 +909,11 @@ private fun Chevron(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
+internal fun SettingsCard(
+    containerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(color = containerColor, shape = MaterialTheme.shapes.extraLarge) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
@@ -1078,4 +1086,21 @@ private fun BatteryWidgetPreview(
             }
         }
     }
+}
+
+@Composable
+private fun PasteButton(enabled: Boolean, onPaste: (String) -> Unit) {
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    TextButton(enabled = enabled, onClick = {
+        scope.launch {
+            val text = clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()?.trim()
+            if (text.isNullOrEmpty() || text.any { it == '\n' || it == '\r' }) {
+                android.widget.Toast.makeText(context, "Copy a single line of text first", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                onPaste(text)
+            }
+        }
+    }) { Text("Paste") }
 }
