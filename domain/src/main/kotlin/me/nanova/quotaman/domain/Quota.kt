@@ -32,6 +32,9 @@ data class Allowance(
     val kind: UsageKind = UsageKind.INCLUDED,
     val windowSeconds: Long? = null,
 ) {
+    // Keep the stored unit stable so existing Burn history and widget selections still match.
+    val displayUnit: String get() = if (id == "copilot_chat") "units" else unit
+
     val left: Double?
         get() = remaining ?: capacity?.let { total -> used?.let { (total - it).coerceAtLeast(0.0) } }
 

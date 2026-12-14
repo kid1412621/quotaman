@@ -505,6 +505,7 @@ private fun AllowanceSummary(
     now: Instant,
     settings: AppSettings,
     highlight: Boolean = false,
+    showBreakdown: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val mode = settings.quotaValueMode
@@ -569,6 +570,11 @@ private fun AllowanceSummary(
                 height = (if (highlight) 16.dp else 12.dp) * settings.quotaTextSize.scale,
             )
         }
+        if (showBreakdown) {
+            allowance.quotaBreakdown(mode)?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium.scaleQuotaText(settings))
+            }
+        }
         if (allowance.kind == UsageKind.INCLUDED && valueLabel == "used" && allowance.left == null && allowance.fractionLeft == null) {
             Text("Remaining unavailable", style = MaterialTheme.typography.bodySmall.scaleQuotaText(settings), color = colors.onSurfaceVariant)
         }
@@ -621,7 +627,9 @@ private fun ProviderDetail(
                             Text("Most constrained", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                         else -> Text("Reported usage", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                     }
-                    reading?.primary?.let { AllowanceSummary(it, now, state.settings, highlight = true) }
+                    reading?.primary?.let {
+                        AllowanceSummary(it, now, state.settings, highlight = true, showBreakdown = provider == Provider.COPILOT)
+                    }
                     if (provider == Provider.COPILOT && !state.demo && reading?.primary?.fractionLeft == null) {
                         Text("GitHub didn’t provide a remaining quota. Check Billing and licensing → AI usage on GitHub.")
                         TextButton(onClick = { openUrl(model.access.getValue(provider).url) }) { Text("Open GitHub billing") }
@@ -648,7 +656,22 @@ private fun ProviderDetail(
             items(others.size) { index ->
                 val allowance = others[index]
                 ListItem(colors = ListItemDefaults.colors(containerColor = colors.surfaceContainerLow)) {
-                    AllowanceSummary(allowance, now, state.settings)
+                    AllowanceSummary(allowance, now, state.settings, showBreakdown = provider == Provider.COPILOT)
+                }
+            }
+            if (provider == Provider.COPILOT && !state.demo && reading.primary?.fractionLeft != null) {
+                val missing = buildList {
+                    if (reading.allowances.none { it.unit == "AI credits" }) add("AI credit usage")
+                    if (reading.allowances.none { it.unit == "tokens" }) add("token totals")
+                }
+                if (missing.isNotEmpty()) item {
+                    SettingsCard {
+                        if (reading.allowances.any { it.id == "copilot_chat" }) {
+                            Text("Copilot Chat shows GitHub’s quota balance in units. This balance can include fractions.")
+                        }
+                        Text("This refresh didn’t include ${missing.joinToString(" or ")}.")
+                        TextButton(onClick = { openUrl(model.access.getValue(provider).url) }) { Text("Open GitHub billing") }
+                    }
                 }
             }
             if (reading.allowances.size > 1) item {

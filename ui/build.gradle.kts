@@ -13,6 +13,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     api(project(":domain"))
     api(platform("androidx.compose:compose-bom:2026.12.00"))
     api("androidx.compose.material3:material3")

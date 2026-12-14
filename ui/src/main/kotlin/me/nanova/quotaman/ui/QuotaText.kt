@@ -7,6 +7,7 @@ import me.nanova.quotaman.domain.AppSettings
 import me.nanova.quotaman.domain.QuotaDateFormat
 import me.nanova.quotaman.domain.QuotaValueMode
 import me.nanova.quotaman.domain.Reading
+import me.nanova.quotaman.domain.UsageKind
 import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
@@ -19,11 +20,22 @@ fun Allowance.valueText(mode: QuotaValueMode = QuotaValueMode.REMAINING): String
     val count = if (showUsed) used ?: left?.let { count -> capacity?.minus(count) } else left
     val fraction = if (showUsed) fractionUsed else fractionLeft
     return when {
-        unit != "%" && count != null -> "${number(count)} $unit"
+        unit != "%" && count != null -> "${number(count)} $displayUnit"
         fraction != null -> number(fraction * 100) + "%"
         count != null -> number(count) + if (unit == "%") "%" else " $unit"
         else -> "Unavailable"
     }
+}
+
+internal fun Allowance.quotaBreakdown(mode: QuotaValueMode): String? {
+    val limit = capacity?.takeIf { it > 0 } ?: return null
+    if (unit == "%" || kind != UsageKind.INCLUDED) return null
+    val showingUsed = mode == QuotaValueMode.USED
+    val fraction = displayedFraction(mode) ?: return null
+    val percentage = NumberFormat.getPercentInstance().apply { maximumFractionDigits = 2 }.format(fraction)
+    val other = if (showingUsed) left?.let { "${number(it)} remaining" }
+        else (used ?: left?.let { limit - it })?.let { "${number(it)} used" }
+    return listOfNotNull(other, "${number(limit)} total", "$percentage ${valueLabel(mode)}").joinToString(" · ")
 }
 
 internal fun Allowance.valueLabel(mode: QuotaValueMode): String = when {

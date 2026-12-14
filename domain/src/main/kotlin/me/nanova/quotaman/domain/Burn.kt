@@ -206,7 +206,7 @@ fun MonitorState.providerBurn(provider: Provider, start: LocalDate, today: Local
             window == profileTokens -> account.burn.filterValues { window.burnKey in it }.keys
             else -> account.dailyReports.filterValues { window.burnKey in it.values }.keys
         }
-        BurnSeries(window.burnKey, window.label, window.unit, burnValues(provider, window, start, today),
+        BurnSeries(window.burnKey, window.label, window.displayUnit, burnValues(provider, window, start, today),
             reportedDates = reported)
     }
 }
