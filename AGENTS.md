@@ -8,3 +8,8 @@
 - On another build machine, configure the same keystore through secure storage. Keep keystores and passwords out of Git, logs, and shared build artifacts.
 - For Firebase or other CI distributions, use a dedicated release keystore consistently and supply it through CI secrets. The Firebase workflow runs manually from `main` and requires release signing secrets.
 - A debug build and a release build signed with different keys require separate install histories. Switching an existing installation to a different key normally requires uninstalling it, which clears local app data.
+
+## GitHub Copilot
+
+- Device sign-in uses the public client ID of [AI Quotaman](https://github.com/apps/ai-quotaman) in `GitHubDeviceAuth.kt`. Keep Device Flow enabled with only **Account permissions → Plan → Read-only**. No client secret or per-build GitHub configuration is needed.
+- Refresh existing grants with the client ID that issued them. Build 25 allowed users to supply their own ID.

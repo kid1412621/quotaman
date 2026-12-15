@@ -35,6 +35,7 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             .put("expires_at", credential.expiresAt?.toEpochMilli())
             .put("account_id", credential.accountId)
             .put("session_cookie", credential.sessionCookie)
+            .put("github_client_id", credential.githubClientId)
             .toString()
         val alias = keyAlias(provider)
         val key = keyStore().getKey(alias, null) as? SecretKey
@@ -67,6 +68,7 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             expiresAt = data.optLong("expires_at").takeIf { it > 0 }?.let(Instant::ofEpochMilli),
             accountId = data.optString("account_id").takeIf(String::isNotEmpty),
             sessionCookie = data.optString("session_cookie").takeIf(String::isNotEmpty),
+            githubClientId = data.optString("github_client_id").takeIf(String::isNotBlank),
         )
     }.getOrNull()
 

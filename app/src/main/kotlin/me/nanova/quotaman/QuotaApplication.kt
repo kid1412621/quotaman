@@ -24,7 +24,6 @@ class QuotaApplication : Application() {
         AndroidQuotaRepository(
             this,
             clock,
-            BuildConfig.GITHUB_APP_CLIENT_ID,
             BuildConfig.ANTIGRAVITY_OAUTH_CLIENT_ID,
             BuildConfig.ANTIGRAVITY_OAUTH_CLIENT_SECRET,
         )

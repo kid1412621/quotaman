@@ -35,6 +35,26 @@ class CopilotHistoryTest {
         ]"""))
     }
 
+    @Test fun deviceCodeIsPreferredWithoutConfiguration() {
+        val adapter = CopilotAdapter(clock)
+        assertNotNull(adapter.deviceAuth)
+        assertEquals(
+            listOf(ConnectionMethod.DEVICE_CODE, ConnectionMethod.PERSONAL_ACCESS_TOKEN),
+            adapter.access.methods.sortedBy { it.method.preference }.map { it.method },
+        )
+    }
+    @Test fun identifyingGitHubUserPreservesDeviceGrantForRefresh() = runBlocking {
+        val adapter = CopilotAdapter(clock) { path, _ ->
+            if (path == "/user") user else report(today)
+        }
+        val grant = StoredCredential("test", "ghr_test", now.plusSeconds(600), githubClientId = "Iv1.0123456789abcdef")
+        val saved = (adapter.fetch(grant) as FetchResult.Success).credential!!
+        assertEquals("123", saved.accountId)
+        assertEquals(grant.githubClientId, saved.githubClientId)
+        assertEquals(grant.refreshToken, saved.refreshToken)
+        assertEquals(grant.expiresAt, saved.expiresAt)
+    }
+
     @Test fun acceptsCreditLabelVariantsAndLeavesUnknownReportsPending() {
         val report = report(today)
         val rows = report.getJSONArray("usageItems")
@@ -49,7 +69,7 @@ class CopilotHistoryTest {
 
     @Test fun distinguishesBillingAccessFailureFromEmptyMonth() = runBlocking {
         for (code in listOf(403, 404)) {
-            val adapter = CopilotAdapter(clock, "") { path, _ ->
+            val adapter = CopilotAdapter(clock) { path, _ ->
                 if (path == "/user") user else throw HttpFailure(code)
             }
             val result = adapter.fetch(credential) as FetchResult.Failed
@@ -62,7 +82,7 @@ class CopilotHistoryTest {
         assertEquals((0L..90L).map(today::minusDays), dates)
         var saved = account
         var calls = 0
-        val adapter = CopilotAdapter(clock, "") { path, _ ->
+        val adapter = CopilotAdapter(clock) { path, _ ->
             if (path == "/user") user else {
                 val date = dates[calls++]
                 assertEquals("/users/test-user/settings/billing/ai_credit/usage?year=${date.year}&month=${date.monthValue}&day=${date.dayOfMonth}", path)
@@ -134,7 +154,7 @@ class CopilotHistoryTest {
     @Test fun malformedDaysStayPendingWhileOlderDatesStillLoad() = runBlocking {
         val dates = account.pendingCopilotDates(now)
         var index = 0
-        val adapter = CopilotAdapter(clock, "") { path, _ ->
+        val adapter = CopilotAdapter(clock) { path, _ ->
             if (path == "/user") user else {
                 val date = dates[index++]
                 when (date) {
@@ -156,7 +176,7 @@ class CopilotHistoryTest {
 
     @Test fun freeUsageAndQuotaSurviveEmptyOrForbiddenBilling() = runBlocking {
         for (denied in listOf(true, false)) {
-            val adapter = CopilotAdapter(clock, "") { path, _ ->
+            val adapter = CopilotAdapter(clock) { path, _ ->
                 when {
                     path == "/user" -> user
                     path == "/copilot_internal/user" -> JSONObject("""{
@@ -189,7 +209,7 @@ class CopilotHistoryTest {
     }
 
     @Test fun summaryRecoversEmptyMonthlyAndDailyReportsWithoutNeedingSnapshotAccess() = runBlocking {
-        val adapter = CopilotAdapter(clock, "") { path, _ ->
+        val adapter = CopilotAdapter(clock) { path, _ ->
             when {
                 path == "/user" -> user
                 path == "/copilot_internal/user" -> throw HttpFailure(403)
@@ -210,7 +230,7 @@ class CopilotHistoryTest {
     }
 
     @Test fun premiumRequestsAndAccountQuotaUseTheSameWindow() = runBlocking {
-        val adapter = CopilotAdapter(clock, "") { path, _ ->
+        val adapter = CopilotAdapter(clock) { path, _ ->
             when {
                 path == "/user" -> user
                 path == "/copilot_internal/user" -> JSONObject("""{"copilot_plan":"individual",
@@ -255,7 +275,7 @@ class CopilotHistoryTest {
     }
 
     @Test fun interruptedFallbackDoesNotCacheEmptyDay() = runBlocking {
-        val adapter = CopilotAdapter(clock, "") { path, _ ->
+        val adapter = CopilotAdapter(clock) { path, _ ->
             when {
                 path == "/user" -> user
                 "/ai_credit/" in path -> report(today).put("usageItems", JSONArray())
@@ -272,7 +292,7 @@ class CopilotHistoryTest {
 
     @Test fun emptyMonthStillAllowsHistoryAndIdentityChangesStopTheImport() = runBlocking {
         var dailyCalls = 0
-        val adapter = CopilotAdapter(clock, "") { path, _ ->
+        val adapter = CopilotAdapter(clock) { path, _ ->
             when {
                 path == "/user" -> user
                 path == "/copilot_internal/user" -> throw HttpFailure(404)

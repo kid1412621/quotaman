@@ -10,9 +10,22 @@ import me.nanova.quotaman.domain.QuotaValueMode
 import me.nanova.quotaman.domain.burnKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuotaTextTest {
+    @Test fun copilotFreeDistinguishesMissingReadingsFromMeasuredZero() {
+        assertTrue(copilotBurnNote("Free", false, null, true).contains("baseline"))
+        assertTrue(copilotBurnNote("Free", false, null, false).contains("blank day"))
+        assertTrue(copilotBurnNote("Free", false, 0.0, true).contains("Zero means"))
+        assertTrue(copilotBurnNote("Free", false, 1.5, true).contains("before the first reading"))
+    }
+
+    @Test fun copilotBurnRespectsReportedDaysAndOtherPlans() {
+        assertTrue(copilotBurnNote("Free", true, 0.0, false).contains("UTC"))
+        assertTrue(copilotBurnNote("Pro", false, null, true).contains("GitHub reports"))
+    }
+
     @Test fun copilotBreakdownPreservesFractionalBalancesAndCachedHistory() {
         val locale = Locale.getDefault()
         try {

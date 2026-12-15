@@ -3,12 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val githubAppClientId = providers.gradleProperty("GITHUB_APP_CLIENT_ID")
-    .orElse(providers.environmentVariable("GITHUB_APP_CLIENT_ID"))
-    .orElse("").get().trim()
-require(githubAppClientId.matches(Regex("[A-Za-z0-9_.]*"))) {
-    "GITHUB_APP_CLIENT_ID must be a public GitHub App client ID."
-}
 val configuredAntigravityClientId = providers.gradleProperty("ANTIGRAVITY_OAUTH_CLIENT_ID")
     .orElse(providers.environmentVariable("ANTIGRAVITY_OAUTH_CLIENT_ID"))
     .orElse("").get().trim()
@@ -41,12 +35,11 @@ android {
         applicationId = "me.nanova.quotaman"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
+        versionCode = 27
         versionName = "0.2.12"
         if (providers.gradleProperty("liveGrokTest").isPresent) {
             testInstrumentationRunner = "me.nanova.quotaman.GrokLiveTest"
         }
-        buildConfigField("String", "GITHUB_APP_CLIENT_ID", "\"$githubAppClientId\"")
         buildConfigField("String", "ANTIGRAVITY_OAUTH_CLIENT_ID", "\"$antigravityClientId\"")
         buildConfigField("String", "ANTIGRAVITY_OAUTH_CLIENT_SECRET", "\"$antigravityClientSecret\"")
     }

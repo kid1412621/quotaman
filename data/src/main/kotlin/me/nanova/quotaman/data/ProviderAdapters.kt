@@ -100,20 +100,17 @@ private class UnavailableAdapter(note: String, url: String, linkLabel: String = 
 
 internal class CopilotAdapter(
     private val clock: Clock,
-    clientId: String,
     private val get: (String, String) -> JSONObject = ::githubGet,
 ) : ProviderAdapter {
-    override val deviceAuth = clientId.takeIf(String::isNotBlank)?.let { GitHubDeviceAuth(it, clock) }
+    override val deviceAuth = GitHubDeviceAuth(clock)
 
     override val access = ProviderAccess(
         note = "Personal billing reports show AI credits or premium requests. Remaining quota appears when GitHub shares it for this account.",
         url = "https://github.com/settings/billing",
-        methods = buildList {
-            if (deviceAuth != null) {
-                add(ConnectionOption(ConnectionMethod.DEVICE_CODE, "Approve access with your GitHub account."))
-            }
-            add(ConnectionOption(ConnectionMethod.PERSONAL_ACCESS_TOKEN, "Use a fine-grained token with Plan: read access."))
-        },
+        methods = listOf(
+            ConnectionOption(ConnectionMethod.DEVICE_CODE, "Approve Quotaman with your GitHub account."),
+            ConnectionOption(ConnectionMethod.PERSONAL_ACCESS_TOKEN, "Use a fine-grained token with Plan: read access."),
+        ),
         credential = CredentialPrompt(
             label = "GitHub token",
             instructions = "Create a fine-grained token for your personal account. Under Account permissions, select Plan → Read-only. Leave repository access at Public repositories. Generate the token and paste it below. Organization-paid Copilot usage is excluded.",
@@ -150,6 +147,7 @@ internal class CopilotAdapter(
             // A valid empty month (e.g. on the first) can still have previous daily reports.
             val identified = if (credential.accountId == id) null else StoredCredential(
                 credential.accessToken, credential.refreshToken, credential.expiresAt, accountId = id,
+                githubClientId = credential.githubClientId,
             )
             val plan = if (snapshot?.optString("access_type_sku") == "free_limited_copilot") "Free"
                 else (snapshot?.opt("copilot_plan") as? String)?.takeIf { it.isNotBlank() }

@@ -20,6 +20,7 @@ internal class StoredCredential(
     val expiresAt: Instant? = null,
     val accountId: String? = null,
     val sessionCookie: String? = null,
+    val githubClientId: String? = null,
 )
 
 internal sealed interface DeviceAuthorization {
@@ -32,7 +33,10 @@ internal interface DeviceAuth {
     suspend fun renew(credential: StoredCredential): DeviceAuthorization
 }
 
-internal class GitHubDeviceAuth(private val clientId: String, private val clock: Clock) : DeviceAuth {
+// Public identifier for Quotaman’s GitHub App. Device flow needs no client secret.
+private const val CLIENT_ID = "Iv23liy9NRvc49zGAXso"
+
+internal class GitHubDeviceAuth(private val clock: Clock) : DeviceAuth {
     override suspend fun authorize(onApproval: (BrowserApproval) -> Unit): DeviceAuthorization = request {
         val code = post("/login/device/code")
         if (code.has("error")) return@request DeviceAuthorization.Rejected(Failure.UNAVAILABLE)
@@ -63,19 +67,28 @@ internal class GitHubDeviceAuth(private val clientId: String, private val clock:
     }
 
     override suspend fun renew(credential: StoredCredential): DeviceAuthorization = request {
+        // Build 25 allowed a custom GitHub App. Its refresh tokens belong to that app.
+        val issuer = credential.githubClientId ?: CLIENT_ID
+        val refreshToken = credential.refreshToken ?: return@request DeviceAuthorization.Rejected(Failure.EXPIRED)
         parseToken(post(
             "/login/oauth/access_token",
             "grant_type" to "refresh_token",
-            "refresh_token" to requireNotNull(credential.refreshToken),
-        ), credential.accountId)
+            "refresh_token" to refreshToken,
+            clientId = issuer,
+        ), credential.accountId, issuer)
     }
 
-    private fun parseToken(json: JSONObject, accountId: String? = null): DeviceAuthorization = when (json.optString("error")) {
+    private fun parseToken(
+        json: JSONObject,
+        accountId: String? = null,
+        clientId: String = CLIENT_ID,
+    ): DeviceAuthorization = when (json.optString("error")) {
         "" -> DeviceAuthorization.Authorized(
             StoredCredential(
                 accessToken = json.getString("access_token"),
                 refreshToken = json.optString("refresh_token").takeIf { it.startsWith("ghr_") },
                 accountId = accountId,
+                githubClientId = clientId,
                 expiresAt = json.optLong("expires_in").takeIf { it > 0 }?.let { clock.instant().plusSeconds(it) },
             )
         )
@@ -95,7 +108,7 @@ internal class GitHubDeviceAuth(private val clientId: String, private val clock:
             }
         }
 
-    private fun post(path: String, vararg parameters: Pair<String, String>): JSONObject {
+    private fun post(path: String, vararg parameters: Pair<String, String>, clientId: String = CLIENT_ID): JSONObject {
         val fields = listOf("client_id" to clientId) + parameters
         val payload = fields.joinToString("&") { (key, value) ->
             "$key=${URLEncoder.encode(value, "UTF-8")}"

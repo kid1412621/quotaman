@@ -128,6 +128,20 @@ private fun shortMetric(label: String) = when (label) {
     else -> label
 }
 
+internal fun copilotBurnNote(plan: String?, reported: Boolean, value: Double?, isToday: Boolean): String {
+    if (reported) return "GitHub reports daily usage in UTC."
+    if (!plan.equals("Free", ignoreCase = true)) {
+        return "GitHub reports load newest first. Where a value is missing, the chart uses changes observed on this device."
+    }
+    val tracking = "Copilot Free has no daily billing history. Burn compares quota readings on this device."
+    return when {
+        value == null && isToday -> "$tracking The first reading sets the baseline. Refresh again after using Copilot."
+        value == null -> "$tracking A blank day means there were no comparable readings. Earlier usage can’t be reconstructed."
+        value == 0.0 -> "$tracking Zero means usage didn’t increase between refreshes. Earlier usage isn’t counted."
+        else -> "$tracking Usage before the first reading is excluded."
+    }
+}
+
 private fun codexReportNote(account: Account?, today: LocalDate): String {
     val reading = account?.reading
     return when {
@@ -200,7 +214,12 @@ private fun BurnCalendar(
         if (windows.isEmpty()) {
             Text(when (provider) {
                 null -> "No accounts report measurable usage yet."
-                Provider.COPILOT -> "No Copilot usage yet. GitHub daily reports load in the background."
+                Provider.COPILOT -> when {
+                    account?.reading?.subscriptionPlan.equals("Free", ignoreCase = true) ->
+                        "Copilot Free has no daily billing history. Refresh Copilot to start tracking quota changes on this device."
+                    account?.dailyReports.isNullOrEmpty() -> "Checking GitHub for daily usage reports."
+                    else -> "GitHub hasn’t reported daily usage for this account."
+                }
                 else -> "No usage counter available for this account yet."
             })
             return@SettingsCard
@@ -269,8 +288,9 @@ private fun BurnCalendar(
             provider == null && window.unit == "tokens" -> "Only accounts that report tokens are included."
             provider == null -> "Each account with observed usage counts once per day."
             demo -> "Sample activity. Select a day to compare accounts."
-            provider == Provider.COPILOT ->
-                "GitHub reports load newest first. Where a value is missing, the chart uses changes observed on this device."
+            provider == Provider.COPILOT -> copilotBurnNote(
+                account?.reading?.subscriptionPlan, date in window.reportedDates, window.values[position], date == today,
+            )
             provider == Provider.GROK && window.unit == "tokens" && window.values[position] == null ->
                 "No tokens imported for this date. Import an xAI usage CSV that covers this day."
             provider == Provider.GROK && window.unit == "tokens" ->

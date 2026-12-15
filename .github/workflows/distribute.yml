@@ -30,8 +30,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Run domain and data unit tests
-        run: ./gradlew :domain:test :data:testDebugUnitTest
+      - name: Run domain, data and UI unit tests
+        run: ./gradlew :domain:test :data:testDebugUnitTest :ui:testDebugUnitTest
 
       - name: Install Firebase CLI
         run: |
@@ -45,7 +45,6 @@ jobs:
 
       - name: Build and verify signed release APK
         env:
-          ORG_GRADLE_PROJECT_GITHUB_APP_CLIENT_ID: ${{ vars.COPILOT_APP_CLIENT_ID }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -100,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Hold and drag across the Burn calendar to compare days with haptic feedback. Preview all three widgets in the Android widget picker. Copilot quotas now show percentages and a breakdown of used, remaining and total amounts. ($GITHUB_SHA)" \
+            --release-notes "Connect GitHub Copilot with a device code using Quotaman’s GitHub App. On Copilot Free, Burn now explains when tracking starts and why a day can be blank or show zero. ($GITHUB_SHA)" \
             --non-interactive

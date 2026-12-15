@@ -51,14 +51,13 @@ import kotlin.coroutines.coroutineContext
 class AndroidQuotaRepository(
     context: Context,
     private val clock: Clock,
-    githubClientId: String,
     antigravityClientId: String = "",
     antigravityClientSecret: String = "",
 ) : QuotaRepository {
     private val contentResolver = context.contentResolver
     private val preferences = context.getSharedPreferences("quotaman", Context.MODE_PRIVATE)
     private val accounts = AccountStore(preferences)
-    private val copilot = CopilotAdapter(clock, githubClientId)
+    private val copilot = CopilotAdapter(clock)
     private val grok = GrokAdapter(clock)
     private val adapters = providerAdapters(clock, copilot, grok, antigravityClientId, antigravityClientSecret)
     private val locks = Provider.entries.associateWith { Mutex() }
