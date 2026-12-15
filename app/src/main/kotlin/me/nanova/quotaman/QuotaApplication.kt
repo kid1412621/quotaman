@@ -29,10 +29,12 @@ class QuotaApplication : Application() {
         )
     }
     val refreshQuotas by lazy { RefreshQuotas(repository, clock) }
-    val alerts by lazy { QuotaAlerts(this, repository, clock) }
+    lateinit var alerts: QuotaAlerts
+        private set
 
     override fun onCreate() {
         super.onCreate()
+        alerts = QuotaAlerts(this, repository, clock)
         schedulePeriodicRefresh(repository.state.value.settings.refreshIntervalMinutes, ExistingPeriodicWorkPolicy.KEEP)
     }
 

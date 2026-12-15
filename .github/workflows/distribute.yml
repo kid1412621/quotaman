@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Connect GitHub Copilot with a device code using Quotaman’s GitHub App. On Copilot Free, Burn now explains when tracking starts and why a day can be blank or show zero. ($GITHUB_SHA)" \
+            --release-notes "Check the larger icon in App info. You can now control Quota alert and Reset notification separately in Android settings. Quotaman also drops unused permissions, including implicit local network access on Android 17. ($GITHUB_SHA)" \
             --non-interactive

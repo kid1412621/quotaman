@@ -1,4 +1,7 @@
-<!-- Map the 260-unit artwork to the visible 72dp of the 108dp adaptive layer. -->
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/ic_quota_symbol"
-    android:inset="16.6667%" />
+<!-- Give Settings a 108dp adaptive layer independent of the shared 24dp symbol.
+     Fill the actual bounds when launchers request a different size. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="108dp" android:height="108dp" android:gravity="fill">
+        <inset android:drawable="@drawable/ic_quota_symbol" android:inset="16.6667%" />
+    </item>
+</layer-list>
