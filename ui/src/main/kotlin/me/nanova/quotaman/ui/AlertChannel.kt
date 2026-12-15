@@ -20,4 +20,9 @@ enum class AlertChannel(val id: String, val label: String) {
 
     fun isBlocked(manager: NotificationManager): Boolean =
         manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
+
+    companion object {
+        fun activeFor(accounts: Collection<AlertPreferences>): List<AlertChannel> =
+            entries.filter { channel -> accounts.any(channel::enabledFor) }
+    }
 }

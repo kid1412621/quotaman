@@ -96,7 +96,7 @@ internal fun SettingsList(content: LazyListScope.() -> Unit) {
 internal fun AccountsScreen(
     state: MonitorState, access: Map<Provider, ProviderAccess>, connecting: Boolean,
     model: MonitorViewModel, openUrl: (String) -> Unit, openApprovalUrl: (String) -> Unit,
-    requestNotifications: () -> Unit,
+    requestNotifications: (AlertChannel) -> Unit,
 ) {
     val connectionError by model.connectionError.collectAsStateWithLifecycle()
     val deviceProgress by model.deviceProgress.collectAsStateWithLifecycle()
@@ -189,8 +189,8 @@ internal fun AccountsScreen(
                             AlertChannel.RESET -> "Notify me at the estimated reset time for this account’s quota windows."
                         }
                         Toggle(channel.label, description, checked) { enabled ->
-                            if (enabled) requestNotifications()
                             model.setAlerts(provider, channel.setEnabled(alerts, enabled))
+                            if (enabled) requestNotifications(channel)
                         }
                         if (checked && (appBlocked || channel in blockedChannels)) {
                             TextButton(onClick = {

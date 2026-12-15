@@ -86,7 +86,7 @@ sealed interface MonitorLink {
 fun MonitorScreen(
     viewModel: MonitorViewModel,
     links: Flow<MonitorLink>,
-    requestNotifications: () -> Unit,
+    requestNotifications: (AlertChannel) -> Unit,
     pinWidget: (() -> Unit)?,
     openUrl: (String) -> Unit,
     appVersion: String = "0.1.0",

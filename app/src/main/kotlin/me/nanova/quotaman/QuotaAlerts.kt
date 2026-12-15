@@ -14,6 +14,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
+import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.QuotaRepository
 import me.nanova.quotaman.domain.QuotaStatus
@@ -56,14 +57,33 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
     private val ledger = context.getSharedPreferences("notification_windows", Context.MODE_PRIVATE)
 
     init {
-        notifications.createNotificationChannels(
-            AlertChannel.entries.map { NotificationChannel(it.id, it.label, NotificationManager.IMPORTANCE_DEFAULT) }
+        syncChannels(repository.state.value)
+    }
+
+    fun ensureChannel(channel: AlertChannel) {
+        notifications.createNotificationChannel(
+            NotificationChannel(channel.id, channel.label, NotificationManager.IMPORTANCE_DEFAULT)
         )
+    }
+
+    private fun syncChannels(state: MonitorState) {
+        // Android grants notification permission app-wide. Only expose categories in use.
+        val active = AlertChannel.activeFor(state.accounts.keys.mapNotNull(state.alerts::get))
+        val existing = notifications.notificationChannels.associateBy { it.id }
+        for (channel in AlertChannel.entries) {
+            val current = existing[channel.id]
+            if (channel in active) {
+                if (current?.name != channel.label) ensureChannel(channel)
+            } else if (current != null) {
+                notifications.deleteNotificationChannel(channel.id)
+            }
+        }
     }
 
     suspend fun update() = lock.withLock {
         val now = clock.instant()
         val state = repository.state.value
+        syncChannels(state)
         state.accounts.forEach { (provider, account) ->
             val preferences = state.alerts[provider]
             if (preferences?.resetReminder != true) {

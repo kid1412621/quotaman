@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Reset notification is now called Reset reminder. If Android blocks an enabled alert or reminder, the account screen links to the relevant settings. Turning off reset reminders clears pending and displayed reminders for that account. ($GITHUB_SHA)" \
+            --release-notes "Android notification categories now follow your account settings. With all alerts off, enable only Reset reminder and allow notifications. Check that App info shows Reset reminder alone. Quota alert stays available if another account uses it. ($GITHUB_SHA)" \
             --non-interactive

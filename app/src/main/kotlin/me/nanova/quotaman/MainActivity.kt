@@ -1,6 +1,7 @@
 package me.nanova.quotaman
 
 import android.Manifest
+import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -8,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +25,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import me.nanova.quotaman.domain.BrowserApproval
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.ThemeMode
+import me.nanova.quotaman.ui.AlertChannel
 import me.nanova.quotaman.ui.MonitorScreen
 import me.nanova.quotaman.ui.MonitorLink
 import me.nanova.quotaman.ui.MonitorViewModel
@@ -41,7 +44,15 @@ private const val DEVICE_APPROVAL_REQUEST = 1042
 class MainActivity : ComponentActivity() {
     private val linkRequests = Channel<MonitorLink>(Channel.CONFLATED)
     private val links = linkRequests.receiveAsFlow()
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private var pendingChannel: AlertChannel? = null
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val channel = pendingChannel
+        pendingChannel = null
+        if (granted && channel != null) {
+            checkChannel(channel)
+            lifecycleScope.launch { (application as QuotaApplication).alerts.update() }
+        }
+    }
     private val model by viewModels<MonitorViewModel> {
         val app = application as QuotaApplication
         viewModelFactory {
@@ -59,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingChannel = AlertChannel.entries.find { it.id == savedInstanceState?.getString("pendingChannel") }
         enableEdgeToEdge()
         // Keep observing while the browser covers this activity. Only the provider's
         // token response can complete sign-in, never an activity result or a URL.
@@ -115,12 +127,33 @@ class MainActivity : ComponentActivity() {
         linkRequests.trySend(link)
     }
 
-    private fun requestNotifications() {
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pendingChannel", pendingChannel?.id)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun requestNotifications(channel: AlertChannel) {
+        (application as QuotaApplication).alerts.ensureChannel(channel)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
+            pendingChannel = channel
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            checkChannel(channel)
         }
+    }
+
+    private fun checkChannel(channel: AlertChannel) {
+        val manager = getSystemService(NotificationManager::class.java)
+        val action = when {
+            !manager.areNotificationsEnabled() -> Settings.ACTION_APP_NOTIFICATION_SETTINGS
+            channel.isBlocked(manager) -> Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+            else -> return
+        }
+        startActivity(Intent(action)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, channel.id))
     }
 
     private fun openUrl(url: String) {

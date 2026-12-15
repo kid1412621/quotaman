@@ -7,6 +7,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AlertChannelTest {
+    @Test fun enablingOnlyResetAfterAllOffRegistersOnlyReset() {
+        val off = AlertPreferences()
+        assertTrue(AlertChannel.activeFor(listOf(off)).isEmpty())
+        val reset = AlertChannel.RESET.setEnabled(off, true)
+        assertEquals(listOf("quota_resets"), AlertChannel.activeFor(listOf(off, reset)).map { it.id })
+    }
+
+    @Test fun sharedCategoriesRemainUntilTheLastAccountDisablesThem() {
+        val quota = AlertPreferences(lowQuota = true)
+        val both = quota.copy(resetReminder = true)
+        assertEquals(AlertChannel.entries, AlertChannel.activeFor(listOf(quota, both)))
+        assertEquals(listOf(AlertChannel.QUOTA), AlertChannel.activeFor(listOf(quota, quota)))
+        assertTrue(AlertChannel.activeFor(emptyList()).isEmpty())
+    }
+
     @Test fun resetReminderKeepsItsChannelAndAccountPreferenceIndependent() {
         val reset = AlertChannel.RESET
         assertEquals("quota_resets", reset.id)
