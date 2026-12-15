@@ -1,7 +1,10 @@
 package me.nanova.quotaman.ui
 
+import android.app.NotificationManager
 import android.content.ClipData
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.HapticFeedbackConstantsCompat
 import androidx.core.view.ViewCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.nanova.quotaman.domain.AlertPreferences
 import me.nanova.quotaman.domain.BatteryWidgetLayout
@@ -98,6 +102,15 @@ internal fun AccountsScreen(
     val deviceProgress by model.deviceProgress.collectAsStateWithLifecycle()
     val browserSignIn by model.browserSignIn.collectAsStateWithLifecycle()
     val connectedProvider by model.connectedProvider.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var appBlocked by remember { mutableStateOf(false) }
+    var blockedChannels by remember { mutableStateOf(emptyList<AlertChannel>()) }
+    LifecycleResumeEffect(context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        appBlocked = !manager.areNotificationsEnabled()
+        blockedChannels = AlertChannel.entries.filter { it.isBlocked(manager) }
+        onPauseOrDispose { }
+    }
     var connectProvider by rememberSaveable { mutableStateOf<Provider?>(null) }
     var webProvider by rememberSaveable { mutableStateOf<Provider?>(null) }
     var managingConnection by rememberSaveable { mutableStateOf(false) }
@@ -169,13 +182,27 @@ internal fun AccountsScreen(
                 if (account != null) {
                     val alerts = state.alerts[provider] ?: AlertPreferences()
                     Text("Notifications", style = MaterialTheme.typography.titleMedium)
-                    Toggle("Low-quota alerts", "At ${state.settings.lowQuotaThresholdPercent}% remaining or less when a balance is available.", alerts.lowQuota) {
-                        if (it) requestNotifications()
-                        model.setAlerts(provider, alerts.copy(lowQuota = it))
-                    }
-                    Toggle("Reset reminders", "Notify me at the estimated reset time for this account’s quota windows.", alerts.resetReminder) {
-                        if (it) requestNotifications()
-                        model.setAlerts(provider, alerts.copy(resetReminder = it))
+                    for (channel in AlertChannel.entries) {
+                        val checked = channel.enabledFor(alerts)
+                        val description = when (channel) {
+                            AlertChannel.QUOTA -> "At ${state.settings.lowQuotaThresholdPercent}% remaining or less when a balance is available."
+                            AlertChannel.RESET -> "Notify me at the estimated reset time for this account’s quota windows."
+                        }
+                        Toggle(channel.label, description, checked) { enabled ->
+                            if (enabled) requestNotifications()
+                            model.setAlerts(provider, channel.setEnabled(alerts, enabled))
+                        }
+                        if (checked && (appBlocked || channel in blockedChannels)) {
+                            TextButton(onClick = {
+                                val intent = if (appBlocked) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_CHANNEL_ID, channel.id)
+                                context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                            }) {
+                                Text(if (appBlocked) "Notifications blocked · Open Android settings"
+                                    else "${channel.label} blocked · Open Android settings")
+                            }
+                        }
                     }
                 }
             }

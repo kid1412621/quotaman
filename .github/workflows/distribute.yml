@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Check the larger icon in App info. You can now control Quota alert and Reset notification separately in Android settings. Quotaman also drops unused permissions, including implicit local network access on Android 17. ($GITHUB_SHA)" \
+            --release-notes "Reset notification is now called Reset reminder. If Android blocks an enabled alert or reminder, the account screen links to the relevant settings. Turning off reset reminders clears pending and displayed reminders for that account. ($GITHUB_SHA)" \
             --non-interactive

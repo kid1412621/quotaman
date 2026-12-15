@@ -18,6 +18,7 @@ import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.QuotaRepository
 import me.nanova.quotaman.domain.QuotaStatus
 import me.nanova.quotaman.domain.UsageKind
+import me.nanova.quotaman.ui.AlertChannel
 import me.nanova.quotaman.ui.displayLabel
 import me.nanova.quotaman.ui.valueText
 import me.nanova.quotaman.ui.R as UiResources
@@ -56,10 +57,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
 
     init {
         notifications.createNotificationChannels(
-            listOf(
-                NotificationChannel(QUOTA_CHANNEL, "Quota alert", NotificationManager.IMPORTANCE_DEFAULT),
-                NotificationChannel(RESET_CHANNEL, "Reset notification", NotificationManager.IMPORTANCE_DEFAULT),
-            )
+            AlertChannel.entries.map { NotificationChannel(it.id, it.label, NotificationManager.IMPORTANCE_DEFAULT) }
         )
     }
 
@@ -68,7 +66,12 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
         val state = repository.state.value
         state.accounts.forEach { (provider, account) ->
             val preferences = state.alerts[provider]
-            if (preferences?.resetReminder != true) work.cancelAllWorkByTag(tag(provider))
+            if (preferences?.resetReminder != true) {
+                work.cancelAllWorkByTag(tag(provider))
+                notifications.activeNotifications
+                    .filter { it.tag?.startsWith("${provider.name}/reset/") == true }
+                    .forEach { notifications.cancel(it.tag, it.id) }
+            }
             if (preferences?.lowQuota != true) {
                 notifications.activeNotifications
                     .filter { it.tag?.startsWith("${provider.name}/low/") == true }
@@ -89,7 +92,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                 reading.lowQuotaAlertAllowances(now, intervalMinutes, thresholdPercent).forEach { allowance ->
                     val reset = allowance.resetsAt
                     send(
-                        QUOTA_CHANNEL, provider, "low/${windowKey(allowance, reset)}",
+                        AlertChannel.QUOTA, provider, "low/${windowKey(allowance, reset)}",
                         "${provider.label} · ${allowance.quotaStatus(thresholdPercent).label.lowercase()}",
                         "${allowance.displayLabel()} · ${allowance.valueText()} remaining",
                         reset?.let { maxOf(it, now).toEpochMilli() } ?: Long.MAX_VALUE,
@@ -134,7 +137,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
     }
 
     private fun sendReset(provider: Provider, allowance: Allowance, reset: Long) {
-        send(RESET_CHANNEL, provider, "reset/${allowance.id}/$reset", "${provider.label} · estimated reset",
+        send(AlertChannel.RESET, provider, "reset/${allowance.id}/$reset", "${provider.label} · estimated reset",
             "The estimated reset time for ${allowance.displayLabel()} has arrived. Refresh to check the current quota.", reset)
     }
 
@@ -148,17 +151,15 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
     }
 
     private fun send(
-        channel: String, provider: Provider, key: String, title: String, message: String, ledgerTimestamp: Long,
+        channel: AlertChannel, provider: Provider, key: String, title: String, message: String, ledgerTimestamp: Long,
     ) {
         val id = "${provider.name}/$key"
-        if (ledger.contains(id) || !notifications.areNotificationsEnabled() ||
-            notifications.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE
-        ) return
+        if (ledger.contains(id) || !notifications.areNotificationsEnabled() || channel.isBlocked(notifications)) return
         val link = Intent(context, MainActivity::class.java).putExtra(PROVIDER_EXTRA, provider.name)
         val pendingIntent = PendingIntent.getActivity(
             context, provider.ordinal, link, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val notification = Notification.Builder(context, channel)
+        val notification = Notification.Builder(context, channel.id)
             .setSmallIcon(UiResources.drawable.ic_quota_symbol)
             .setContentTitle(title)
             .setContentText(message)
@@ -175,8 +176,4 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
     private fun windowKey(allowance: Allowance, reset: Instant?) =
         "${allowance.id}/${reset?.toEpochMilli() ?: "unknown"}"
 
-    private companion object {
-        const val QUOTA_CHANNEL = "quota_alerts"
-        const val RESET_CHANNEL = "quota_resets"
-    }
 }
