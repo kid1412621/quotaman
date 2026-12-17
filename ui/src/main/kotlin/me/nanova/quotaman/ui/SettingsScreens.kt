@@ -186,7 +186,11 @@ internal fun AccountsScreen(
                         val checked = channel.enabledFor(alerts)
                         val description = when (channel) {
                             AlertChannel.QUOTA -> "At ${state.settings.lowQuotaThresholdPercent}% remaining or less when a balance is available."
-                            AlertChannel.RESET -> "Notify me at the estimated reset time for this account’s quota windows."
+                            AlertChannel.RESET -> if (state.settings.resetReminderOnlyWhenLow) {
+                                "Notify at the estimated reset time only when this window is at ${state.settings.lowQuotaThresholdPercent}% remaining or less."
+                            } else {
+                                "Notify me at the estimated reset time for this account’s quota windows."
+                            }
                         }
                         Toggle(channel.label, description, checked) { enabled ->
                             model.setAlerts(provider, channel.setEnabled(alerts, enabled))
@@ -671,6 +675,11 @@ internal fun PreferencesScreen(state: MonitorState, model: MonitorViewModel, app
                 ConnectedChoices(listOf(10, 20, 30), settings.lowQuotaThresholdPercent, { "$it%" }) { percent ->
                     model.updateSettings { it.copy(lowQuotaThresholdPercent = percent) }
                 }
+                Toggle(
+                    label = "Reset reminder only when low",
+                    description = "Notify at the estimated reset time only when remaining quota is at or below the low-quota threshold.",
+                    checked = settings.resetReminderOnlyWhenLow,
+                ) { enabled -> model.updateSettings { it.copy(resetReminderOnlyWhenLow = enabled) } }
                 HorizontalDivider(
                     Modifier.padding(vertical = MdSpacing.xxs),
                     color = MaterialTheme.colorScheme.outlineVariant,

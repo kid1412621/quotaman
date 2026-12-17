@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Android notification categories now follow your account settings. With all alerts off, enable only Reset reminder and allow notifications. Check that App info shows Reset reminder alone. Quota alert stays available if another account uses it. ($GITHUB_SHA)" \
+            --release-notes "In Monitoring & alerts, turn on Reset reminder only when low. A window above the low-quota threshold skips its reset reminder. A window at or below that threshold still notifies at the estimated reset. ($GITHUB_SHA)" \
             --non-interactive

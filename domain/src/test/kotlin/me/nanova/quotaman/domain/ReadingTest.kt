@@ -158,12 +158,27 @@ class ReadingTest {
         assertEquals(listOf(allowance), reading.lowQuotaAlertAllowances(now, intervalMinutes = 30, lowThresholdPercent = 30))
     }
 
+    @Test fun skipsResetReminderUnlessQuotaMeetsTheLowThreshold() {
+        val fine = Allowance("session", "Session", "%", remainingPercent = 40.0)
+        val low = Allowance("weekly", "Weekly", "%", remainingPercent = 15.0)
+        val exhausted = Allowance("daily", "Daily", "%", remainingPercent = 0.0)
+        val unknown = Allowance("mystery", "Mystery", "%")
+
+        assertTrue(fine.qualifiesForResetReminder(20, onlyWhenLow = false))
+        assertFalse(fine.qualifiesForResetReminder(20, onlyWhenLow = true))
+        assertTrue(low.qualifiesForResetReminder(20, onlyWhenLow = true))
+        assertTrue(exhausted.qualifiesForResetReminder(20, onlyWhenLow = true))
+        assertFalse(unknown.qualifiesForResetReminder(20, onlyWhenLow = true))
+        assertTrue(fine.qualifiesForResetReminder(50, onlyWhenLow = true))
+    }
+
     @Test fun appSettingsDefaultToExpressiveCurlyAndStandardWidget() {
         val defaults = AppSettings()
         assertEquals(ProgressBarStyle.CURLY, defaults.appProgressStyle)
         assertEquals(ProgressBarStyle.CURLY, defaults.widgetProgressStyle)
         assertEquals(WidgetStyle.STANDARD, defaults.widgetStyle)
         assertEquals(BatteryWidgetLayout.CIRCLE, defaults.batteryWidgetLayout)
+        assertFalse(defaults.resetReminderOnlyWhenLow)
     }
 
     @Test fun keepsOnlyTheSessionCookiesNeededForRefresh() {

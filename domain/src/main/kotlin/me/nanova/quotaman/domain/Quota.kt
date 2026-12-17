@@ -54,6 +54,14 @@ data class Allowance(
         left != null || fractionLeft != null -> QuotaStatus.AVAILABLE
         else -> QuotaStatus.UNKNOWN
     }
+
+    fun qualifiesForResetReminder(lowThresholdPercent: Int, onlyWhenLow: Boolean): Boolean {
+        if (!onlyWhenLow) return true
+        return when (quotaStatus(lowThresholdPercent)) {
+            QuotaStatus.LOW, QuotaStatus.EXHAUSTED -> true
+            QuotaStatus.AVAILABLE, QuotaStatus.UNKNOWN -> false
+        }
+    }
 }
 
 // Optional daily usage is fetched separately from the quota counters.
@@ -252,6 +260,7 @@ data class AppSettings(
     val dynamicColor: Boolean = false,
     val refreshIntervalMinutes: Int = 30,
     val lowQuotaThresholdPercent: Int = 20,
+    val resetReminderOnlyWhenLow: Boolean = false,
     val quotaTextSize: QuotaTextSize = QuotaTextSize.DEFAULT,
     val quotaDateFormat: QuotaDateFormat = QuotaDateFormat.LOCALIZED,
     val quotaValueMode: QuotaValueMode = QuotaValueMode.REMAINING,

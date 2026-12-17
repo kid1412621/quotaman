@@ -101,6 +101,7 @@ class AndroidQuotaRepository(
                 dynamicColor = preferences.getBoolean("dynamic_color", AppSettings().dynamicColor),
                 refreshIntervalMinutes = preferences.getInt("refresh_interval_minutes", 30).coerceIn(15, 120),
                 lowQuotaThresholdPercent = preferences.getInt("low_quota_threshold", 20).coerceIn(5, 50),
+                resetReminderOnlyWhenLow = preferences.getBoolean("reset_reminder_only_when_low", false),
                 quotaTextSize = QuotaTextSize.entries.firstOrNull {
                     it.name == preferences.getString("quota_text_size", null)
                 } ?: QuotaTextSize.DEFAULT,
@@ -565,6 +566,7 @@ class AndroidQuotaRepository(
             .putBoolean("dynamic_color", settings.dynamicColor)
             .putInt("refresh_interval_minutes", settings.refreshIntervalMinutes)
             .putInt("low_quota_threshold", settings.lowQuotaThresholdPercent)
+            .putBoolean("reset_reminder_only_when_low", settings.resetReminderOnlyWhenLow)
             .putString("quota_text_size", settings.quotaTextSize.name)
             .putString("quota_date_format", settings.quotaDateFormat.name)
             .putString("quota_value_mode", settings.quotaValueMode.name)

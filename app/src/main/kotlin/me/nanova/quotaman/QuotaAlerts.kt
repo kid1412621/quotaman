@@ -14,6 +14,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
+import me.nanova.quotaman.domain.AppSettings
 import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.QuotaRepository
@@ -125,7 +126,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                 val id = windowKey(allowance, reset)
                 if (reset <= now) {
                     if (reading.fetchedAt < reset && now.toEpochMilli() - reset.toEpochMilli() <= TimeUnit.HOURS.toMillis(12)) {
-                        sendReset(provider, allowance, reset.toEpochMilli())
+                        sendReset(provider, allowance, reset.toEpochMilli(), state.settings)
                     }
                     return@windows
                 }
@@ -153,10 +154,11 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
         val now = clock.millis()
         if (now < reset || now - reset > TimeUnit.HOURS.toMillis(12)) return@withLock
         if (allowance.resetsAt?.toEpochMilli() != reset) return@withLock
-        sendReset(provider, allowance, reset)
+        sendReset(provider, allowance, reset, state.settings)
     }
 
-    private fun sendReset(provider: Provider, allowance: Allowance, reset: Long) {
+    private fun sendReset(provider: Provider, allowance: Allowance, reset: Long, settings: AppSettings) {
+        if (!allowance.qualifiesForResetReminder(settings.lowQuotaThresholdPercent, settings.resetReminderOnlyWhenLow)) return
         send(AlertChannel.RESET, provider, "reset/${allowance.id}/$reset", "${provider.label} · estimated reset",
             "The estimated reset time for ${allowance.displayLabel()} has arrived. Refresh to check the current quota.", reset)
     }
