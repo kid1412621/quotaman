@@ -6,6 +6,7 @@ import me.nanova.quotaman.domain.Allowance
 import me.nanova.quotaman.domain.AppSettings
 import me.nanova.quotaman.domain.CopilotMetric
 import me.nanova.quotaman.domain.QuotaDateFormat
+import me.nanova.quotaman.domain.QuotaStatus
 import me.nanova.quotaman.domain.QuotaValueMode
 import me.nanova.quotaman.domain.Reading
 import me.nanova.quotaman.domain.UsageKind
@@ -108,6 +109,27 @@ internal fun localTime(instant: Instant, format: QuotaDateFormat): String = Date
     .ofLocalizedDateTime(if (format == QuotaDateFormat.NUMERIC) FormatStyle.SHORT else FormatStyle.MEDIUM, FormatStyle.SHORT)
     .withZone(ZoneId.systemDefault())
     .format(instant)
+
+fun allowanceStatusTag(status: QuotaStatus, stale: Boolean): String? = when {
+    stale && status == QuotaStatus.AVAILABLE -> "Stale"
+    status == QuotaStatus.AVAILABLE || status == QuotaStatus.LOW || status == QuotaStatus.EXHAUSTED -> status.label
+    else -> null
+}
+
+fun AccountStatus.compactStatusText(): String = when (this) {
+    AccountStatus.DISCONNECTED -> "Disconnected"
+    AccountStatus.CONNECTED -> "Connected"
+    AccountStatus.SIGN_IN_EXPIRED -> "Sign-in expired"
+    AccountStatus.REFRESH_FAILED -> "Refresh failed"
+    AccountStatus.METRICS_UNAVAILABLE -> "Unavailable"
+    AccountStatus.BILLING_ACCESS_UNAVAILABLE -> "Billing unavailable"
+}
+
+fun widgetTrailingValue(value: String, status: AccountStatus?, stale: Boolean, demo: Boolean): String = when {
+    demo || !stale -> value
+    status != null && status != AccountStatus.CONNECTED -> status.compactStatusText()
+    else -> "$value · Stale"
+}
 
 fun AccountStatus.statusText(): String = when (this) {
     AccountStatus.DISCONNECTED -> "Disconnected"

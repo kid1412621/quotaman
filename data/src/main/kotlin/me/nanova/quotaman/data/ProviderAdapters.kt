@@ -50,7 +50,7 @@ internal sealed interface FetchResult {
         val credential: StoredCredential? = null,
         val dailyTokens: Map<LocalDate, Long> = emptyMap(),
     ) : FetchResult
-    data class Failed(val status: AccountStatus) : FetchResult
+    data class Failed(val status: AccountStatus, val credential: StoredCredential? = null) : FetchResult
 }
 
 internal interface BrowserOAuthClient {

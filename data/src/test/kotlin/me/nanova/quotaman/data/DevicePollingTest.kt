@@ -36,6 +36,30 @@ class DevicePollingTest {
         assertEquals(3, attempts)
     }
 
+    @Test fun transientHttpStatusBacksOffAndResumesPolling() = runBlocking {
+        val waits = mutableListOf<Long>()
+        var attempts = 0
+        val result = pollDeviceCode(5, { waits.add(it) }) {
+            if (++attempts < 3) throw TransientHttpException(429) else "approved"
+        }
+        assertEquals(listOf(5000L, 10000L, 20000L), waits)
+        assertEquals("approved", result)
+    }
+
+    @Test fun persistentHttpStatusStopsAfterTwoRetries() {
+        var attempts = 0
+        val error = assertThrows(TransientHttpException::class.java) {
+            runBlocking {
+                pollDeviceCode<Unit>(5, {}) {
+                    attempts++
+                    throw TransientHttpException(503)
+                }
+            }
+        }
+        assertEquals(503, error.code)
+        assertEquals(3, attempts)
+    }
+
     @Test fun otherFailuresAreNotRetried() {
         var attempts = 0
         assertThrows(IOException::class.java) {

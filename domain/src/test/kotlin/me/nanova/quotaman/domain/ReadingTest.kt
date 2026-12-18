@@ -53,6 +53,16 @@ class ReadingTest {
         assertEquals(QuotaStatus.UNKNOWN, state.quotaStatus(provider, now.plusSeconds(1800)))
         val expired = state.copy(accounts = mapOf(provider to account.copy(status = AccountStatus.SIGN_IN_EXPIRED)))
         assertEquals(QuotaStatus.UNKNOWN, expired.quotaStatus(provider, now))
+        assertFalse(state.allowanceIsStale(provider, now))
+        assertTrue(state.allowanceIsStale(provider, now.plusSeconds(1800)))
+        assertTrue(expired.allowanceIsStale(provider, now))
+        assertFalse(state.copy(demo = true).allowanceIsStale(provider, now.plusSeconds(1800)))
+    }
+
+    @Test fun lowQuotaRecoveryMatchesEveryWindowKey() {
+        val prefix = lowQuotaNotificationPrefix(Provider.CODEX, "session")
+        val keys = setOf("${prefix}unknown", "${prefix}1700000000000", "CODEX/low/weekly/1", "CODEX/reset/session/1")
+        assertEquals(setOf("${prefix}unknown", "${prefix}1700000000000"), keys.filter { it.startsWith(prefix) }.toSet())
     }
 
     @Test fun previewDefaultsToFiveHoursAndHonorsSelection() {

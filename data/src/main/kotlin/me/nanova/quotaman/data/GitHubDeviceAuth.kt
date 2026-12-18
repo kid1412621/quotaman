@@ -3,11 +3,9 @@ package me.nanova.quotaman.data
 import me.nanova.quotaman.domain.BrowserApproval
 import me.nanova.quotaman.domain.BrowserConnectResult.Failure
 import java.io.IOException
-import java.net.URL
 import java.net.URLEncoder
 import java.time.Clock
 import java.time.Instant
-import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -112,22 +110,20 @@ internal class GitHubDeviceAuth(private val clock: Clock) : DeviceAuth {
         val fields = listOf("client_id" to clientId) + parameters
         val payload = fields.joinToString("&") { (key, value) ->
             "$key=${URLEncoder.encode(value, "UTF-8")}"
-        }.toByteArray(Charsets.UTF_8)
-        val connection = URL("https://github.com$path").openConnection() as HttpsURLConnection
-        return try {
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 8_000
-            connection.requestMethod = "POST"
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            connection.doOutput = true
-            connection.setFixedLengthStreamingMode(payload.size)
-            connection.outputStream.use { it.write(payload) }
-            if (connection.responseCode !in 200..299) throw IOException("GitHub authorization request failed")
-            connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-        } finally {
-            connection.disconnect()
         }
+        return githubAuthorizationJson(requestJson(
+            "https://github.com$path",
+            emptyMap(),
+            payload,
+            "application/x-www-form-urlencoded",
+            readErrorBody = true,
+        ))
     }
+}
+
+internal fun githubAuthorizationJson(response: Response): JSONObject {
+    if (response.status == 429 || response.status >= 500) throw TransientHttpException(response.status)
+    val parsed = runCatching { response.json }.getOrNull()
+    if (response.status in 200..299) return parsed ?: throw JSONException("Unreadable GitHub authorization response")
+    return parsed ?: JSONObject().put("error", "http_${response.status}")
 }

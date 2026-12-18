@@ -79,9 +79,21 @@ internal fun requestSession(url: String, cookie: String, origin: String, referer
 )
 
 internal fun sessionFailure(response: Response): AccountStatus? = when {
-    response.status == 200 && response.text.trimStart().startsWith("<") -> AccountStatus.SIGN_IN_EXPIRED
+    response.status == 200 && response.text.trimStart().startsWith("<") -> AccountStatus.REFRESH_FAILED
     response.status == 200 -> null
-    response.status == 401 || response.status == 403 || response.status in 300..399 -> AccountStatus.SIGN_IN_EXPIRED
-    response.status == 429 || response.status >= 500 -> AccountStatus.REFRESH_FAILED
+    response.status == 401 -> AccountStatus.SIGN_IN_EXPIRED
+    response.status == 403 || response.status in 300..399 ->
+        if (redirectsToSignIn(response)) AccountStatus.SIGN_IN_EXPIRED else AccountStatus.REFRESH_FAILED
     else -> AccountStatus.REFRESH_FAILED
+}
+
+internal fun redirectsToSignIn(response: Response): Boolean {
+    val location = response.header("Location").joinToString(" ").lowercase()
+    if (location.isBlank()) return false
+    return location.contains("/login") ||
+        location.contains("/signin") ||
+        location.contains("sign-in") ||
+        location.contains("accounts.google.com") ||
+        location.contains("auth.openai.com") ||
+        location.contains("/oauth")
 }

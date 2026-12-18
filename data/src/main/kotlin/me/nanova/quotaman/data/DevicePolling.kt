@@ -20,6 +20,13 @@ internal suspend fun DeviceAuth.connectDevice(
     }
 }
 
+internal class TransientHttpException(val code: Int) : IOException("HTTP $code")
+
+internal fun Response.failIfTransient(): Response {
+    if (status == 429 || status >= 500) throw TransientHttpException(status)
+    return this
+}
+
 // The caller's approval deadline covers the initial wait and all retries.
 internal suspend fun <T> pollDeviceCode(
     intervalSeconds: Long,
@@ -33,10 +40,9 @@ internal suspend fun <T> pollDeviceCode(
         try {
             return request()
         } catch (error: IOException) {
-            if (error !is SocketTimeoutException && error !is ConnectException && error !is UnknownHostException) {
-                throw error
-            }
-            if (retries >= 2) throw error
+            val transient = error is SocketTimeoutException || error is ConnectException ||
+                error is UnknownHostException || error is TransientHttpException
+            if (!transient || retries >= 2) throw error
             retries++
             waitMillis *= 2
         }

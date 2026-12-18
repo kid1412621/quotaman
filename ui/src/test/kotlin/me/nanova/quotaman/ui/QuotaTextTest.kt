@@ -2,8 +2,10 @@ package me.nanova.quotaman.ui
 
 import java.util.Locale
 import java.time.Instant
+import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
 import me.nanova.quotaman.domain.AppSettings
+import me.nanova.quotaman.domain.QuotaStatus
 import me.nanova.quotaman.domain.CopilotMetric
 import me.nanova.quotaman.domain.UsageKind
 import me.nanova.quotaman.domain.QuotaValueMode
@@ -14,6 +16,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuotaTextTest {
+    @Test fun staleAllowanceDropsTheHealthyTag() {
+        assertEquals("Stale", allowanceStatusTag(QuotaStatus.AVAILABLE, stale = true))
+        assertEquals("Available", allowanceStatusTag(QuotaStatus.AVAILABLE, stale = false))
+        assertEquals("Low quota", allowanceStatusTag(QuotaStatus.LOW, stale = true))
+        assertEquals("Exhausted", allowanceStatusTag(QuotaStatus.EXHAUSTED, stale = true))
+        assertNull(allowanceStatusTag(QuotaStatus.UNKNOWN, stale = true))
+        assertEquals("Sign-in expired", widgetTrailingValue("75%", AccountStatus.SIGN_IN_EXPIRED, stale = true, demo = false))
+        assertEquals("75% · Stale", widgetTrailingValue("75%", AccountStatus.CONNECTED, stale = true, demo = false))
+        assertEquals("75%", widgetTrailingValue("75%", AccountStatus.SIGN_IN_EXPIRED, stale = true, demo = true))
+    }
+
     @Test fun copilotFreeDistinguishesMissingReadingsFromMeasuredZero() {
         assertTrue(copilotBurnNote("Free", false, null, true).contains("baseline"))
         assertTrue(copilotBurnNote("Free", false, null, false).contains("blank day"))

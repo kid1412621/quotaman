@@ -19,6 +19,7 @@ import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.QuotaRepository
 import me.nanova.quotaman.domain.QuotaStatus
+import me.nanova.quotaman.domain.lowQuotaNotificationPrefix
 import me.nanova.quotaman.domain.UsageKind
 import me.nanova.quotaman.ui.AlertChannel
 import me.nanova.quotaman.ui.displayLabel
@@ -93,7 +94,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                     .filter { it.tag?.startsWith("${provider.name}/reset/") == true }
                     .forEach { notifications.cancel(it.tag, it.id) }
             }
-            if (preferences?.lowQuota != true) {
+            if (preferences?.lowQuota != true || account.status != AccountStatus.CONNECTED) {
                 notifications.activeNotifications
                     .filter { it.tag?.startsWith("${provider.name}/low/") == true }
                     .forEach { notifications.cancel(it.tag, it.id) }
@@ -107,7 +108,12 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                     reading.allowances.filter {
                         it.kind == UsageKind.INCLUDED && it.quotaStatus(thresholdPercent) == QuotaStatus.AVAILABLE
                     }.forEach { allowance ->
-                        ledger.edit().remove("${provider.name}/low/${allowance.id}/unknown").apply()
+                        val prefix = lowQuotaNotificationPrefix(provider, allowance.id)
+                        notifications.activeNotifications
+                            .filter { it.tag?.startsWith(prefix) == true }
+                            .forEach { notifications.cancel(it.tag, it.id) }
+                        val staleKeys = ledger.all.keys.filter { it.startsWith(prefix) }
+                        if (staleKeys.isNotEmpty()) ledger.edit().apply { staleKeys.forEach(::remove) }.apply()
                     }
                 }
                 reading.lowQuotaAlertAllowances(now, intervalMinutes, thresholdPercent).forEach { allowance ->
