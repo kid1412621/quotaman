@@ -25,7 +25,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 
-internal class CodexAdapter(private val clock: Clock) : ProviderAdapter {
+internal class CodexAdapter(
+    private val clock: Clock,
+    private val http: (
+        url: String,
+        payload: String?,
+        type: String?,
+        credential: StoredCredential?,
+        cookie: String?,
+        userAgent: String?,
+        revalidate: Boolean,
+    ) -> Response = ::request,
+) : ProviderAdapter {
     override val deviceAuth: DeviceAuth = CodexDeviceAuth(clock)
 
     override val access = ProviderAccess(
@@ -57,11 +68,14 @@ internal class CodexAdapter(private val clock: Clock) : ProviderAdapter {
 
     private suspend fun fetchSession(credential: StoredCredential, cookie: String): FetchResult = withContext(Dispatchers.IO) {
         try {
-            val session = request(
+            val session = http(
                 "https://chatgpt.com/api/auth/session",
-                credential = null,
-                cookie = cookie,
-                userAgent = SESSION_USER_AGENT,
+                null,
+                null,
+                null,
+                cookie,
+                SESSION_USER_AGENT,
+                false,
             )
             sessionFailure(session)?.let { return@withContext FetchResult.Failed(it) }
             val accessToken = session.json.optString("accessToken").takeIf { it.isNotBlank() }
@@ -73,11 +87,14 @@ internal class CodexAdapter(private val clock: Clock) : ProviderAdapter {
                 accountId = chatgptAccountId(accessToken) ?: credential.accountId,
                 sessionCookie = refreshed,
             )
+            val rotated = refreshed != cookie || bearer.accountId != credential.accountId
             when (val usage = fetchUsage(bearer, cookie = refreshed)) {
-                is FetchResult.Failed -> usage
-                is FetchResult.Success -> usage.copy(
-                    credential = bearer.takeIf { refreshed != cookie || bearer.accountId != credential.accountId },
-                )
+                is FetchResult.Failed -> if (rotated && usage.status != AccountStatus.SIGN_IN_EXPIRED) {
+                    usage.copy(credential = bearer)
+                } else {
+                    usage
+                }
+                is FetchResult.Success -> usage.copy(credential = bearer.takeIf { rotated })
             }
         } catch (_: IOException) {
             FetchResult.Failed(AccountStatus.REFRESH_FAILED)
@@ -88,17 +105,20 @@ internal class CodexAdapter(private val clock: Clock) : ProviderAdapter {
 
     private suspend fun fetchUsage(credential: StoredCredential, cookie: String? = null): FetchResult = withContext(Dispatchers.IO) {
         try {
-            val response = request(
+            val response = http(
                 "https://chatgpt.com/backend-api/wham/usage",
-                credential = credential,
-                cookie = cookie,
-                userAgent = if (cookie == null) null else SESSION_USER_AGENT,
+                null,
+                null,
+                credential,
+                cookie,
+                if (cookie == null) null else SESSION_USER_AGENT,
+                false,
             )
             when (response.status) {
                 200 -> {
                     val reading = readCodexUsage(response.json, clock.instant())
                     if (reading.allowances.isEmpty()) FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
-                    else reading.withCodexProfile(fetchTokenProfile(credential, cookie))
+                    else reading.withCodexProfile(fetchTokenProfile(credential, cookie, http))
                 }
                 401 -> FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
                 403, 404 -> FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
@@ -113,14 +133,28 @@ internal class CodexAdapter(private val clock: Clock) : ProviderAdapter {
 }
 
 // Profile access is optional. Quota refresh must still succeed without it.
-private fun fetchTokenProfile(credential: StoredCredential, cookie: String?): Response? =
+private fun fetchTokenProfile(
+    credential: StoredCredential,
+    cookie: String?,
+    http: (
+        url: String,
+        payload: String?,
+        type: String?,
+        credential: StoredCredential?,
+        cookie: String?,
+        userAgent: String?,
+        revalidate: Boolean,
+    ) -> Response,
+): Response? =
     try {
-        request(
+        http(
             "https://chatgpt.com/backend-api/wham/profiles/me",
-            credential = credential,
-            cookie = cookie,
-            userAgent = if (cookie == null) null else SESSION_USER_AGENT,
-            revalidate = true,
+            null,
+            null,
+            credential,
+            cookie,
+            if (cookie == null) null else SESSION_USER_AGENT,
+            true,
         )
     } catch (_: IOException) {
         null
@@ -173,7 +207,7 @@ internal class CodexDeviceAuth(
             val poll = JSONObject().put("device_auth_id", deviceId).put("user_code", userCode)
             var result: Response
             do {
-                result = pollDeviceCode(interval) { postDevice("token", poll) }
+                result = pollDeviceCode(interval) { postDevice("token", poll).failIfTransient() }
             } while (result.status == 403 || result.status == 404)
             result
         } ?: return@authRequest DeviceAuthorization.Rejected(Failure.EXPIRED)
@@ -193,10 +227,12 @@ internal class CodexDeviceAuth(
     }
 
     override suspend fun renew(credential: StoredCredential): DeviceAuthorization = authRequest {
+        val refreshToken = credential.refreshToken
+            ?: return@authRequest DeviceAuthorization.Rejected(Failure.EXPIRED)
         val json = JSONObject()
             .put("client_id", CLIENT_ID)
             .put("grant_type", "refresh_token")
-            .put("refresh_token", credential.refreshToken)
+            .put("refresh_token", refreshToken)
         parseToken(post("$ISSUER/oauth/token", json.toString(), "application/json"), credential)
     }
 

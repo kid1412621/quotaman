@@ -323,17 +323,31 @@ class AndroidQuotaRepository(
             val credential = accounts.credential(provider)
             val result = if (credential == null) FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
             else refreshWithCredential(provider, previous, credential)
-            val replacement = (result as? FetchResult.Success)?.credential
+            val replacement = when (result) {
+                is FetchResult.Success -> result.credential
+                is FetchResult.Failed -> result.credential
+            }
             val encrypted = replacement?.let { accounts.encrypt(provider, it) }
-            if (replacement != null && encrypted == null) return@withLock
+            if (replacement != null && encrypted == null) {
+                rememberRefreshFailure(provider, previous)
+                return@withLock
+            }
             val account = when (result) {
                 is FetchResult.Success -> previous.applyReading(provider, result)
                 is FetchResult.Failed -> previous.copy(status = result.status)
             }
             if (accounts.writeAccount(provider, account, encrypted)) {
                 mutableState.update { it.copy(accounts = it.accounts + (provider to account)) }
+            } else {
+                rememberRefreshFailure(provider, previous)
             }
         }
+    }
+
+    private fun rememberRefreshFailure(provider: Provider, previous: Account) {
+        val failed = previous.copy(status = AccountStatus.REFRESH_FAILED)
+        accounts.writeAccount(provider, failed)
+        mutableState.update { it.copy(accounts = it.accounts + (provider to failed)) }
     }
 
     private fun Account.applyReading(provider: Provider, result: FetchResult.Success): Account {
@@ -457,6 +471,7 @@ class AndroidQuotaRepository(
             credential.sessionCookie == null
         var current = credential
         if (expired) {
+            if (credential.refreshToken == null) return FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
             current = when (val renewed = renewCredential(provider, account, adapter, current)) {
                 is DeviceAuthorization.Authorized -> renewed.credential
                 is DeviceAuthorization.Rejected -> return FetchResult.Failed(

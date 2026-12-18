@@ -487,7 +487,11 @@ private fun ProviderCard(
                 if (isWarning && limiting != null && limiting !in previews) {
                     Text("${limiting.displayLabel()} · ${status.label}", style = MaterialTheme.typography.titleSmall)
                 }
-                previews.forEach { AllowanceSummary(it, now, settings) }
+                val stale = accountStatus != null && (
+                    accountStatus != AccountStatus.CONNECTED ||
+                        reading?.isStale(now, settings.refreshIntervalMinutes) == true
+                    )
+                previews.forEach { AllowanceSummary(it, now, settings, stale = stale) }
             } else if (provider == Provider.COPILOT && reading != null) {
                 Text("No usage reported this month", style = MaterialTheme.typography.titleLarge)
             } else {
@@ -512,14 +516,16 @@ private fun AllowanceSummary(
     settings: AppSettings,
     highlight: Boolean = false,
     showBreakdown: Boolean = false,
+    stale: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val mode = settings.quotaValueMode
     val valueLabel = allowance.valueLabel(mode)
     val status = allowance.quotaStatus(settings.lowQuotaThresholdPercent)
-    val progressColor = when (status) {
-        QuotaStatus.LOW -> colors.tertiary
-        QuotaStatus.EXHAUSTED -> colors.error
+    val progressColor = when {
+        stale -> colors.onSurfaceVariant
+        status == QuotaStatus.LOW -> colors.tertiary
+        status == QuotaStatus.EXHAUSTED -> colors.error
         else -> colors.primary
     }
     val trackColor = colors.surfaceContainerHighest
@@ -557,14 +563,17 @@ private fun AllowanceSummary(
                     Text(valueLabel, style = MaterialTheme.typography.bodySmall.scaleQuotaText(settings))
                 }
             }
-            when (status) {
-                QuotaStatus.EXHAUSTED ->
-                    StatusTag(status.label, colors.errorContainer, colors.onErrorContainer, dotColor = colors.error)
-                QuotaStatus.LOW ->
-                    StatusTag(status.label, colors.tertiaryContainer, colors.onTertiaryContainer, dotColor = colors.tertiary)
-                QuotaStatus.AVAILABLE ->
-                    StatusTag(status.label, colors.secondaryContainer, colors.onSecondaryContainer, dotColor = colors.primary)
-                QuotaStatus.UNKNOWN -> Unit
+            when (val tag = allowanceStatusTag(status, stale)) {
+                null -> Unit
+                "Stale" -> StatusTag(tag, colors.surfaceContainerHighest, colors.onSurfaceVariant, dotColor = colors.outline)
+                else -> when (status) {
+                    QuotaStatus.EXHAUSTED ->
+                        StatusTag(tag, colors.errorContainer, colors.onErrorContainer, dotColor = colors.error)
+                    QuotaStatus.LOW ->
+                        StatusTag(tag, colors.tertiaryContainer, colors.onTertiaryContainer, dotColor = colors.tertiary)
+                    else ->
+                        StatusTag(tag, colors.secondaryContainer, colors.onSecondaryContainer, dotColor = colors.primary)
+                }
             }
         }
         if (settings.appProgressStyle != ProgressBarStyle.CIRCLE && animatedFraction != null) {
@@ -601,6 +610,7 @@ private fun ProviderDetail(
 ) {
     val reading = state.reading(provider)
     val account = state.accounts[provider]
+    val stale = state.allowanceIsStale(provider, now)
     val colors = MaterialTheme.colorScheme
     val dateFormat = state.settings.quotaDateFormat
     val interval = state.settings.refreshIntervalMinutes
@@ -634,7 +644,7 @@ private fun ProviderDetail(
                         else -> Text("Reported usage", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                     }
                     reading?.primary?.let {
-                        AllowanceSummary(it, now, state.settings, highlight = true, showBreakdown = provider == Provider.COPILOT)
+                        AllowanceSummary(it, now, state.settings, highlight = true, showBreakdown = provider == Provider.COPILOT, stale = stale)
                     }
                     if (provider == Provider.COPILOT && !state.demo && reading?.primary?.fractionLeft == null) {
                         Text("GitHub didn’t provide a remaining quota. Check Billing and licensing → AI usage on GitHub.")
@@ -662,7 +672,7 @@ private fun ProviderDetail(
             items(others.size) { index ->
                 val allowance = others[index]
                 ListItem(colors = ListItemDefaults.colors(containerColor = colors.surfaceContainerLow)) {
-                    AllowanceSummary(allowance, now, state.settings, showBreakdown = provider == Provider.COPILOT)
+                    AllowanceSummary(allowance, now, state.settings, showBreakdown = provider == Provider.COPILOT, stale = stale)
                 }
             }
             if (provider == Provider.COPILOT && !state.demo && reading.primary?.fractionLeft != null) {

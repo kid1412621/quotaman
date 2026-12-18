@@ -1,6 +1,7 @@
 package me.nanova.quotaman.domain
 
 import java.time.Clock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 
@@ -10,11 +11,20 @@ class RefreshQuotas(private val repository: QuotaRepository, private val clock: 
         if (state.demo && includeDemo && force) repository.refreshDemo()
         supervisorScope {
             state.accounts.forEach { (provider, account) ->
-                if (account.status != AccountStatus.SIGN_IN_EXPIRED &&
+                // A manual refresh can retry a false sign-in expiry. Periodic refresh leaves it alone.
+                val due = (force || account.status != AccountStatus.SIGN_IN_EXPIRED) &&
                     (force || account.reading?.isStale(clock.instant(), state.settings.refreshIntervalMinutes) != false ||
                         account.status != AccountStatus.CONNECTED)
-                ) {
-                    launch { repository.refresh(provider) }
+                if (due) {
+                    launch {
+                        try {
+                            repository.refresh(provider)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // One provider must not cancel the others or skip publishing.
+                        }
+                    }
                 }
             }
         }

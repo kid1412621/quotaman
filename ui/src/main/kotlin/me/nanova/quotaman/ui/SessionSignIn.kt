@@ -138,6 +138,7 @@ internal fun OAuthWebSignIn(
     connecting: Boolean,
     error: String?,
     onCancel: () -> Unit,
+    onRetry: (() -> Unit)? = null,
 ) {
     var ready by rememberSaveable { mutableStateOf(false) }
     var prepared by rememberSaveable { mutableStateOf(false) }
@@ -159,7 +160,7 @@ internal fun OAuthWebSignIn(
             CookieManager.getInstance().flush()
         }
     }
-    SignInSheet(provider, onCancel, error, retry = null) {
+    SignInSheet(provider, onCancel, error, retry = onRetry) {
         val url = authorizationUrl
         if (ready && url != null) {
             key(url) {

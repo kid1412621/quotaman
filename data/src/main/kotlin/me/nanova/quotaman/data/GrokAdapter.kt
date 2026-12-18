@@ -110,7 +110,7 @@ internal class GrokAdapter(
     }
 }
 
-private class GrokDeviceAuth(private val clock: Clock) : DeviceAuth {
+internal class GrokDeviceAuth(private val clock: Clock) : DeviceAuth {
     override suspend fun authorize(onApproval: (BrowserApproval) -> Unit): DeviceAuthorization = authRequest {
         val response = post("/oauth2/device/code", "scope" to SCOPE, "referrer" to "grok-build")
         if (response.status !in 200..299) return@authRequest reject(response)
@@ -133,7 +133,7 @@ private class GrokDeviceAuth(private val clock: Clock) : DeviceAuth {
                         "/oauth2/token",
                         "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
                         "device_code" to deviceCode,
-                    )
+                    ).failIfTransient()
                 }
                 when (poll.oauthError()) {
                     "authorization_pending" -> Unit
@@ -146,10 +146,12 @@ private class GrokDeviceAuth(private val clock: Clock) : DeviceAuth {
     }
 
     override suspend fun renew(credential: StoredCredential): DeviceAuthorization = authRequest {
+        val refreshToken = credential.refreshToken
+            ?: return@authRequest DeviceAuthorization.Rejected(Failure.EXPIRED)
         val response = post(
             "/oauth2/token",
             "grant_type" to "refresh_token",
-            "refresh_token" to requireNotNull(credential.refreshToken),
+            "refresh_token" to refreshToken,
         )
         parseToken(response, credential)
     }

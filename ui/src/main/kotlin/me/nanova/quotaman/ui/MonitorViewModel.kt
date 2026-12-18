@@ -54,6 +54,10 @@ class MonitorViewModel(
             try {
                 refreshQuotas(force)
                 onDataChanged()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableMessage.value = "Couldn’t refresh. Try again."
             } finally {
                 mutableRefreshing.value = false
             }
@@ -137,11 +141,16 @@ class MonitorViewModel(
         connectionJob = viewModelScope.launch {
             val started = try {
                 repository.startBrowserSignIn(provider)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableConnectionError.value = "Couldn’t start browser sign-in. Try again."
+                null
             } finally {
                 mutableConnecting.value = false
             }
             if (!isActive || started == null) {
-                if (isActive && started == null) {
+                if (isActive && started == null && mutableConnectionError.value == null) {
                     mutableConnectionError.value = "This sign-in method is unavailable."
                 }
                 return@launch
@@ -151,7 +160,9 @@ class MonitorViewModel(
                 is BrowserCallback.Ready -> finishBrowserSignIn(provider, callback.callback, method)
                 BrowserCallback.TimedOut ->
                     mutableConnectionError.value = "That sign-in code expired. Start again to get a new one."
-                BrowserCallback.Closed -> Unit
+                BrowserCallback.Closed -> if (isActive) {
+                    mutableConnectionError.value = "The browser sign-in closed before it finished. Try again."
+                }
             }
         }
     }
@@ -198,6 +209,10 @@ class MonitorViewModel(
                         else -> "No credential received. $reason"
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableConnectionError.value = "Couldn’t finish connecting. Try again."
             } finally {
                 mutableDeviceProgress.value = null
                 mutableConnecting.value = false

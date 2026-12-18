@@ -1,6 +1,7 @@
 package me.nanova.quotaman.ui
 
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.os.Build
@@ -201,7 +202,13 @@ internal fun AccountsScreen(
                                 val intent = if (appBlocked) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                 else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                                     .putExtra(Settings.EXTRA_CHANNEL_ID, channel.id)
-                                context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                                try {
+                                    context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                                } catch (_: ActivityNotFoundException) {
+                                    android.widget.Toast.makeText(
+                                        context, "Android settings are unavailable", android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
                             }) {
                                 Text(if (appBlocked) "Notifications blocked · Open Android settings"
                                     else "${channel.label} blocked · Open Android settings")
@@ -417,6 +424,7 @@ internal fun AccountsScreen(
                 connecting = connecting,
                 error = connectionError,
                 onCancel = cancelWeb,
+                onRetry = { model.startBrowserSignIn(provider, ConnectionMethod.WEB_SESSION) },
             )
         }
     }
@@ -1131,7 +1139,8 @@ private fun PasteButton(enabled: Boolean, onPaste: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     TextButton(enabled = enabled, onClick = {
         scope.launch {
-            val text = clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()?.trim()
+            val clip = clipboard.getClipEntry()?.clipData
+            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()
             if (text.isNullOrEmpty() || text.any { it == '\n' || it == '\r' }) {
                 android.widget.Toast.makeText(context, "Copy a single line of text first", android.widget.Toast.LENGTH_SHORT).show()
             } else {

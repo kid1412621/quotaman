@@ -72,8 +72,12 @@ internal class AccountStore(private val preferences: SharedPreferences) {
         )
     }.getOrNull()
 
-    fun readAccount(provider: Provider): Account? = runCatching {
+    fun readAccount(provider: Provider): Account? {
         val stored = preferences.getString("account_${provider.name}", null) ?: return null
+        return decodeAccount(provider, stored, credential(provider) != null)
+    }
+
+    internal fun decodeAccount(provider: Provider, stored: String, hasCredential: Boolean): Account = try {
         val data = JSONObject(stored)
         val reading = data.optJSONObject("reading")?.let(::decodeReading)
         val methodName = data.optString("connection_method")
@@ -82,7 +86,9 @@ internal class AccountStore(private val preferences: SharedPreferences) {
         Account(AccountStatus.valueOf(data.getString("status")), reading, method, decodeBurn(data.optJSONObject("burn")),
             decodeDailyReports(data.optJSONObject("daily_reports")),
             grokCsvLink = (data.opt("grok_csv_link") as? String).takeIf { provider == Provider.GROK })
-    }.getOrNull()
+    } catch (_: Exception) {
+        Account(if (hasCredential) AccountStatus.METRICS_UNAVAILABLE else AccountStatus.SIGN_IN_EXPIRED)
+    }
 
     private fun legacyMethod(provider: Provider): ConnectionMethod? = when (provider) {
         Provider.CODEX -> ConnectionMethod.DEVICE_CODE
@@ -106,7 +112,12 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             .put("daily_reports", encodeDailyReports(account.dailyReports))
             .put("grok_csv_link", account.grokCsvLink.takeIf { provider == Provider.GROK })
         val accountKey = "account_${provider.name}"
-        if (encryptedToken == null) return preferences.edit().putString(accountKey, json.toString()).commit()
+        if (encryptedToken == null) {
+            val previousAccount = preferences.getString(accountKey, null)
+            val saved = preferences.edit().putString(accountKey, json.toString()).commit()
+            if (!saved) preferences.edit().putString(accountKey, previousAccount).commit()
+            return saved
+        }
 
         val credentialKey = "credential_${provider.name}"
         val previousAccount = preferences.getString(accountKey, null)

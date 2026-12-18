@@ -151,9 +151,13 @@ class MainActivity : ComponentActivity() {
             channel.isBlocked(manager) -> Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
             else -> return
         }
-        startActivity(Intent(action)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            .putExtra(Settings.EXTRA_CHANNEL_ID, channel.id))
+        try {
+            startActivity(Intent(action)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channel.id))
+        } catch (_: ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, "Android settings are unavailable", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun openUrl(url: String) {

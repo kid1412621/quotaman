@@ -31,9 +31,13 @@ internal class LoopbackCallback private constructor(
                         loopbackCallbackUrl(redirectUri, header)?.takeIf { authorizationCode(it, expectedState) != null }
                     }
                     val response = if (callback != null) SUCCESS else NOT_FOUND
-                    client.getOutputStream().apply {
-                        write(response.toByteArray(Charsets.US_ASCII))
-                        flush()
+                    try {
+                        client.getOutputStream().apply {
+                            write(response.toByteArray(Charsets.US_ASCII))
+                            flush()
+                        }
+                    } catch (_: IOException) {
+                        // A closed favicon or preconnect socket must not end the sign-in wait.
                     }
                     if (callback != null) return BrowserCallback.Ready(callback)
                 }

@@ -532,7 +532,10 @@ private fun ColumnScope.BurnChart(
         values.forEachIndexed { index, value ->
             val origin = Offset((index / 7 + .12f) * step, (index % 7 + .12f) * step)
             if (value == null) drawRoundRect(colors.outlineVariant, origin, box, corner, Stroke(1.dp.toPx()))
-            else drawRoundRect(palette[kotlin.math.ceil(value / peak * 4).toInt()], origin, box, corner)
+            else {
+                val index = kotlin.math.ceil(value / peak * 4).toInt().coerceIn(0, palette.lastIndex)
+                drawRoundRect(palette[index], origin, box, corner)
+            }
             if (index in quotaOnly) drawCircle(colors.primary, step * .14f, origin + Offset(box.width / 2, box.height / 2))
         }
         drawRoundRect(colors.onSurface, Offset((x + .05f) * step, (y + .05f) * step),

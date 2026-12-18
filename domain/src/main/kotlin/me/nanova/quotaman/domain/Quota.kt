@@ -293,6 +293,14 @@ data class MonitorState(
         return current.primary?.quotaStatus(settings.lowQuotaThresholdPercent) ?: QuotaStatus.UNKNOWN
     }
 
+    fun allowanceIsStale(provider: Provider, now: Instant): Boolean {
+        if (demo) return false
+        val account = accounts[provider] ?: return true
+        if (account.status != AccountStatus.CONNECTED) return true
+        val current = reading(provider) ?: return true
+        return current.isStale(now, settings.refreshIntervalMinutes)
+    }
+
     fun reading(provider: Provider): Reading? =
         if (demo) samples[provider] else accounts[provider]?.reading
 
@@ -301,6 +309,8 @@ data class MonitorState(
 }
 
 enum class ProviderOrderTarget { APP, WIDGET }
+
+fun lowQuotaNotificationPrefix(provider: Provider, allowanceId: String) = "${provider.name}/low/$allowanceId/"
 
 fun parseProviderOrder(stored: String?): List<Provider> {
     val saved = stored.orEmpty().split(',').mapNotNull { name ->
