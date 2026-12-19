@@ -89,6 +89,13 @@ internal fun ConnectionSheet(
                     }
                 } else {
                     Text("Choose how you want to sign in.", style = MaterialTheme.typography.bodyMedium)
+                    if (provider == Provider.GROK && current != null) {
+                        val next = if (current == ConnectionMethod.GROK_DASHBOARD)
+                            "Link Billing V2 again for daily tokens. Revoke the old key in the Grok dashboard."
+                        else "The dashboard will try to sync daily tokens automatically."
+                        Text("Switching methods clears Grok history and any separate billing link. $next",
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
             if (managing) {
@@ -116,7 +123,7 @@ internal fun ConnectionSheet(
                         title = option.method.title,
                         recommended = option.method == recommended,
                         icon = when (option.method) {
-                            ConnectionMethod.BROWSER_OAUTH -> R.drawable.ic_connection_external
+                            ConnectionMethod.BROWSER_OAUTH, ConnectionMethod.GROK_DASHBOARD -> R.drawable.ic_connection_external
                             ConnectionMethod.WEB_SESSION -> R.drawable.ic_connection_phone
                             ConnectionMethod.DEVICE_CODE -> R.drawable.ic_connection_code
                             ConnectionMethod.PERSONAL_ACCESS_TOKEN -> R.drawable.ic_connection_key

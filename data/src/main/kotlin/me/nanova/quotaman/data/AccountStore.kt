@@ -36,6 +36,9 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             .put("account_id", credential.accountId)
             .put("session_cookie", credential.sessionCookie)
             .put("github_client_id", credential.githubClientId)
+            .put("grok_dashboard_key", credential.grokDashboardKey)
+            .put("grok_billing_token", credential.grokBillingSession?.access)
+            .put("grok_billing_refresh", credential.grokBillingSession?.refresh)
             .toString()
         val alias = keyAlias(provider)
         val key = keyStore().getKey(alias, null) as? SecretKey
@@ -69,6 +72,10 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             accountId = data.optString("account_id").takeIf(String::isNotEmpty),
             sessionCookie = data.optString("session_cookie").takeIf(String::isNotEmpty),
             githubClientId = data.optString("github_client_id").takeIf(String::isNotBlank),
+            grokDashboardKey = (data.opt("grok_dashboard_key") as? String)?.takeIf(String::isNotBlank),
+            grokBillingSession = (data.opt("grok_billing_token") as? String)?.takeIf(String::isNotBlank)?.let {
+                GrokBillingSession(it, data.opt("grok_billing_refresh") as? String)
+            },
         )
     }.getOrNull()
 
@@ -85,7 +92,12 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             ?: if (methodName.isEmpty()) legacyMethod(provider) else null
         Account(AccountStatus.valueOf(data.getString("status")), reading, method, decodeBurn(data.optJSONObject("burn")),
             decodeDailyReports(data.optJSONObject("daily_reports")),
-            grokCsvLink = (data.opt("grok_csv_link") as? String).takeIf { provider == Provider.GROK })
+            // The previous events feed could miss entire days. Backfill V2 independently.
+            grokHistoryAt = data.optLong("grok_v2_at").takeIf { it > 0 }?.let(Instant::ofEpochMilli),
+            grokBillingLinked = data.optBoolean("grok_billing_linked"),
+            grokBillingDates = data.optJSONArray("grok_v2_dates")?.let { dates ->
+                (0 until dates.length()).map { LocalDate.ofEpochDay(dates.getLong(it)) }.toSet()
+            }.orEmpty())
     } catch (_: Exception) {
         Account(if (hasCredential) AccountStatus.METRICS_UNAVAILABLE else AccountStatus.SIGN_IN_EXPIRED)
     }
@@ -110,7 +122,9 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             .put("connection_method", account.connectionMethod?.name)
             .put("burn", encodeBurn(account.burn))
             .put("daily_reports", encodeDailyReports(account.dailyReports))
-            .put("grok_csv_link", account.grokCsvLink.takeIf { provider == Provider.GROK })
+            .put("grok_v2_at", account.grokHistoryAt?.toEpochMilli())
+            .put("grok_billing_linked", account.grokBillingLinked)
+            .put("grok_v2_dates", JSONArray(account.grokBillingDates.map(LocalDate::toEpochDay)))
         val accountKey = "account_${provider.name}"
         if (encryptedToken == null) {
             val previousAccount = preferences.getString(accountKey, null)

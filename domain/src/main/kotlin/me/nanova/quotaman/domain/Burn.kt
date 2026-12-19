@@ -211,6 +211,16 @@ fun MonitorState.providerBurn(provider: Provider, start: LocalDate, today: Local
     }
 }
 
+// Keep quota observations for Overall activity, even when the Grok calendar
+// has a daily token series and no longer needs separate quota controls.
+fun MonitorState.calendarSeries(provider: Provider, start: LocalDate, today: LocalDate): List<BurnSeries> {
+    val series = providerBurn(provider, start, today)
+    if (provider != Provider.GROK) return series
+    val tokens = series.firstOrNull { it.key == dailyTokensBurnKey } ?: return series
+    if (tokens.values.any { it != null }) return listOf(tokens)
+    return series.filterNot { it.key == dailyTokensBurnKey }.ifEmpty { listOf(tokens) }
+}
+
 // Count each provider once even if a session and a weekly limit move together.
 // A missing observation stays null, including when every provider is missing.
 fun MonitorState.combinedBurn(providers: List<Provider>, start: LocalDate, today: LocalDate): List<BurnSeries> {

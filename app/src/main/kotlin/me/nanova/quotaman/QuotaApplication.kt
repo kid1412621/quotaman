@@ -52,6 +52,16 @@ class QuotaApplication : Application() {
     }
 
     suspend fun publish() {
+        if (repository.needsGrokHistory()) {
+            WorkManager.getInstance(this).enqueueUniqueWork(
+                "grok-dashboard-usage",
+                ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<GrokHistoryWorker>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                    .build(),
+            )
+        }
         if (repository.needsCopilotHistory()) {
             WorkManager.getInstance(this).enqueueUniqueWork(
                 "copilot-daily-usage",
@@ -66,6 +76,15 @@ class QuotaApplication : Application() {
         QuotaWidget().updateAll(this)
         QuotaBatteryWidget().updateAll(this)
         BurnWidget().updateAll(this)
+    }
+}
+
+class GrokHistoryWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as QuotaApplication
+        val complete = app.repository.syncGrokHistory()
+        BurnWidget().updateAll(app)
+        return if (complete || runAttemptCount >= 2) Result.success() else Result.retry()
     }
 }
 

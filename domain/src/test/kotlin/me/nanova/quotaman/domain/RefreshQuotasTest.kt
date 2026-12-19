@@ -88,8 +88,10 @@ class RefreshQuotasTest {
                 accounts = current.accounts + (provider to account.copy(status = AccountStatus.REFRESH_FAILED)),
             )
         }
-        override suspend fun importGrokHistory(documentUri: String) = GrokImportResult.AccountUnavailable
-        override suspend fun forgetGrokCsvLink() = Unit
+        override suspend fun connectGrokDashboard(onProgress: (DeviceSignInProgress) -> Unit) =
+            BrowserConnectResult.Failure.UNAVAILABLE
+        override suspend fun linkGrokBilling(onProgress: (DeviceSignInProgress) -> Unit) = GrokBillingResult.UNAVAILABLE
+        override suspend fun unlinkGrokBilling() = Unit
         override suspend fun disconnect(provider: Provider) = Unit
         override suspend fun setWidgetProvider(provider: Provider, visible: Boolean) = Unit
         override suspend fun setPreviewWindows(provider: Provider, widget: Boolean, windowIds: Set<String>) = Unit

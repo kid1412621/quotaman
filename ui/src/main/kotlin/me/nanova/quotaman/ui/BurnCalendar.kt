@@ -1,15 +1,10 @@
 package me.nanova.quotaman.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -53,11 +48,7 @@ internal fun BurnScreen(
     request: MonitorLink.Burn?,
     onHandled: () -> Unit,
     onAccounts: () -> Unit,
-    onGrokImport: (String, (LocalDate) -> Unit) -> Unit,
-    grokReview: GrokImportResult.Review?,
-    onGrokConfirm: (Boolean, (LocalDate) -> Unit) -> Unit,
-    onGrokDismiss: () -> Unit,
-    onForgetGrokLink: () -> Unit,
+    onGrokBilling: () -> Unit,
     onGrokUsage: () -> Unit,
 ) {
     val providers = state.monitoredProviders
@@ -65,16 +56,6 @@ internal fun BurnScreen(
     val showOverall = providers.size > 1
     var metrics by rememberSaveable(state.demo) { mutableStateOf(mapOf<Provider?, String>()) }
     var selectedDay by rememberSaveable(state.demo, today) { mutableLongStateOf(today.toEpochDay()) }
-    val showImportedDay: (LocalDate) -> Unit = { latest ->
-        metrics = metrics + (Provider.GROK to dailyTokensBurnKey)
-        selectedDay = latest.toEpochDay()
-    }
-    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) onGrokImport(uri.toString(), showImportedDay)
-    }
-    if (grokReview != null && !state.demo && Provider.GROK in providers) {
-        GrokImportReview(grokReview, onGrokDismiss) { onGrokConfirm(it, showImportedDay) }
-    }
     LaunchedEffect(request) {
         if (request == null) return@LaunchedEffect
         request.metric?.let { metrics = metrics + (request.provider to it) }
@@ -93,15 +74,14 @@ internal fun BurnScreen(
     val calendar: @Composable (Provider?) -> Unit = { provider ->
         val windows = remember(state, provider, today) {
             if (provider == null) state.combinedBurn(providers, start, today)
-            else state.providerBurn(provider, start, today)
+            else state.calendarSeries(provider, start, today)
         }
         BurnCalendar(
             provider, windows, state.demo, start, today, position,
             account = provider?.takeUnless { state.demo }?.let { state.accounts[it] },
             billingHistory = provider?.let { state.reading(it)?.billingHistory }.orEmpty(),
-            onGrokImport = { importFile.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) },
             onGrokUsage = onGrokUsage,
-            forgetGrokLink = onForgetGrokLink.takeIf { state.accounts[Provider.GROK]?.grokCsvLink != null },
+            onGrokBilling = onGrokBilling,
             onSelect = { selectedDay = start.toEpochDay() + it },
             metric = metrics[provider], onMetric = { metrics = metrics + (provider to it) },
         )
@@ -168,9 +148,8 @@ private fun BurnCalendar(
     position: Int,
     account: Account?,
     billingHistory: List<BillingPeriodUsage>,
-    onGrokImport: () -> Unit,
+    onGrokBilling: () -> Unit,
     onGrokUsage: () -> Unit,
-    forgetGrokLink: (() -> Unit)?,
     onSelect: (Int) -> Unit,
     metric: String?,
     onMetric: (String) -> Unit,
@@ -187,24 +166,33 @@ private fun BurnCalendar(
             }
             if (demo) StatusTag("Demo", colors.secondaryContainer, colors.onSecondaryContainer)
         }
+        val dashboard = account?.connectionMethod == ConnectionMethod.GROK_DASHBOARD
         if (provider == Provider.GROK) {
-            BillingHistory(billingHistory)
-            if (!demo) {
-                GrokImport(onGrokImport, onGrokUsage)
-                if (forgetGrokLink != null) {
-                    TextButton(onClick = forgetGrokLink) { Text("Forget CSV account link") }
+            if (!dashboard) BillingHistory(billingHistory)
+            if (!demo && account != null) {
+                val linked = account.grokBillingLinked
+                val status = account.reading?.tokenReportStatus
+                val active = dashboard || linked
+                val connected = account.status == AccountStatus.CONNECTED
+                val noTotals = status == TokenReportStatus.EMPTY && account.grokBillingDates.isEmpty()
+                val needsHelp = !active || noTotals || status == TokenReportStatus.UNREADABLE ||
+                    status == TokenReportStatus.UNAVAILABLE
+                val note = when {
+                    !connected -> "Refresh your Grok connection to sync usage."
+                    !active -> "Link Billing V2 to sync daily tokens for the last 91 days."
+                    status == TokenReportStatus.UNREADABLE -> "Couldn’t read Billing V2. Check your billing sign-in."
+                    status == TokenReportStatus.UNAVAILABLE -> "Token sync failed. Saved totals are unchanged. Refresh to retry."
+                    status == null -> "Syncing personal token history…"
+                    noTotals -> "Billing V2 returned no personal coding tokens."
+                    else -> null
                 }
-                val daily = windows.firstOrNull { it.unit == "%" }
-                val first = daily?.values?.indexOfFirst { it != null } ?: -1
-                if (first >= 0 && windows.none { it.unit == "tokens" }) {
-                    val since = start.plusDays(first.toLong()).format(DateTimeFormatter.ofPattern("MMM d"))
-                    val label = if (daily!!.values.none { it != null && it > 0 })
-                        "No quota increase measured since $since." else "Daily quota changes tracked since $since."
-                    Text("$label For earlier daily tokens, import an xAI usage CSV if available.",
-                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                if (note != null) Text(note, style = MaterialTheme.typography.bodySmall)
+                if (linked || connected && needsHelp) {
+                    TextButton(onClick = onGrokBilling) { Text(if (linked) "Manage billing" else "Link Billing V2") }
                 }
+                TextButton(onClick = onGrokUsage) { Text("Open Grok usage") }
                 if (windows.none { window -> window.values.any { it != null } }) {
-                    Text("Daily quota tracking starts after two comparable refreshes.",
+                    if (!dashboard) Text("Daily quota tracking starts after two comparable refreshes.",
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     return@SettingsCard
                 }
@@ -227,10 +215,11 @@ private fun BurnCalendar(
         val window = windows.selectedBurnSeries(metric)
         val date = start.plusDays(position.toLong())
         val dailyLabel = if (date == today) "Today" else "Daily"
-        if (windows.size == 1) {
+        val grokTokens = provider == Provider.GROK && window.key == dailyTokensBurnKey
+        if (windows.size == 1 && !grokTokens) {
             Text(if (window.key == dailyTokensBurnKey) "$dailyLabel · Tokens" else window.label,
                 style = MaterialTheme.typography.titleSmall)
-        } else {
+        } else if (windows.size > 1) {
             val chips = windows.sortedByDescending { it.unit == "providers" }
             val row = rememberLazyListState()
             val selectedIndex = chips.indexOf(window)
@@ -270,7 +259,11 @@ private fun BurnCalendar(
             demo || provider == null -> null
             position in quotaOnly -> "Quota change in percentage points"
             provider == Provider.CODEX && window.unit == "tokens" -> if (date in window.reportedDates) "Codex daily report" else null
-            provider == Provider.GROK && window.unit == "tokens" -> if (date in window.reportedDates) "xAI usage CSV" else null
+            provider == Provider.GROK && window.unit == "tokens" -> when {
+                date !in window.reportedDates -> null
+                account != null && date in account.grokBillingDates -> "Billing V2"
+                else -> "Previously saved usage"
+            }
             provider == Provider.COPILOT && date in window.reportedDates -> "GitHub daily report · UTC"
             provider == Provider.COPILOT && window.values[position] == null -> null
             else -> "Local tracking"
@@ -292,9 +285,10 @@ private fun BurnCalendar(
                 account?.reading?.subscriptionPlan, date in window.reportedDates, window.values[position], date == today,
             )
             provider == Provider.GROK && window.unit == "tokens" && window.values[position] == null ->
-                "No tokens imported for this date. Import an xAI usage CSV that covers this day."
+                "No personal token count for this date."
             provider == Provider.GROK && window.unit == "tokens" ->
-                "Grok Build and Cursor tokens, grouped by the device’s time zone at import."
+                "Grok Build and Cursor usage includes prompt, completion and cache tokens by local date."
+            dashboard -> "Daily quota changes are measured between refreshes."
             provider == Provider.GROK ->
                 "Daily changes come from quota refreshes. Grok’s billing history can’t fill in missing days."
             provider == Provider.CODEX && window.unit == "tokens" ->
@@ -304,75 +298,6 @@ private fun BurnCalendar(
             window.values.all { it == null } -> "History starts after two comparable refreshes. Earlier usage isn’t counted."
             else -> "Changes are counted on the day of refresh. Gaps and resets can hide usage."
         }, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun GrokImportReview(review: GrokImportResult.Review, onDismiss: () -> Unit, onConfirm: (Boolean) -> Unit) {
-    var rememberLink by remember(review) { mutableStateOf(false) }
-    val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-    val range = if (review.first == review.latest) review.first.format(date)
-        else "${review.first.format(date)} – ${review.latest.format(date)}"
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Confirm Grok export") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(MdSpacing.sm)) {
-                Text(when (review.emailCheck) {
-                    GrokImportResult.EmailCheck.NO_SINGLE_ADDRESS ->
-                        "The CSV doesn’t have one consistent email address to compare with your Grok account."
-                    GrokImportResult.EmailCheck.UNVERIFIED ->
-                        "Quotaman couldn’t get a verified email from Grok. Check your connection or confirm the export manually."
-                    GrokImportResult.EmailCheck.DIFFERENT ->
-                        "The email in this CSV differs from the verified email for your Grok account. Check which account you used to export it."
-                })
-                Text("CSV ID ${review.fileId} · Grok ID ${review.connectedId}", style = MaterialTheme.typography.bodySmall)
-                Text(range, style = MaterialTheme.typography.titleSmall)
-                Text("Continue only if you exported this file from the connected account. This replaces daily totals for ${review.days} ${if (review.days == 1) "day" else "days"}.")
-                Row(
-                    Modifier.fillMaxWidth().toggleable(rememberLink, role = Role.Checkbox) { rememberLink = it },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
-                ) {
-                    Checkbox(rememberLink, onCheckedChange = null)
-                    Text("Remember this CSV ID for this account on this device")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(rememberLink) }) {
-                Text(if (rememberLink) "Link and import" else "Import once")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun GrokImport(onImport: () -> Unit, onUsage: () -> Unit) {
-    var showHelp by rememberSaveable { mutableStateOf(false) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs)) {
-        TextButton(onClick = onUsage) { Text("Open Grok usage") }
-        OutlinedButton(onClick = { showHelp = true }) { Text("Import CSV") }
-    }
-    if (showHelp) {
-        AlertDialog(
-            onDismissRequest = { showHelp = false },
-            title = { Text("Import Grok Build usage") },
-            text = {
-                Column {
-                    Text("Download a personal usage CSV from the Grok dashboard. Export full days, then return here to choose the file.")
-                    TextButton(onClick = onUsage) { Text("Open Grok usage") }
-                    Text("Only Grok Build and Cursor tokens from the last 91 days count. Each imported day replaces its saved total. If IDs differ, Quotaman checks your verified Grok email. The comparison stays on this device.")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showHelp = false; onImport() }) { Text("Choose CSV") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showHelp = false }) { Text("Cancel") }
-            },
-        )
     }
 }
 
@@ -452,7 +377,6 @@ private fun ColumnScope.BurnChart(
         position in quotaOnly -> quotaOnly.getValue(position).joinToString("  ·  ") { (label, change) ->
             "${shortMetric(label)} ${if (change > 0) "+" else ""}${number(change)}"
         }
-        window.unit == "tokens" && provider == Provider.GROK -> "No imported tokens"
         window.unit == "tokens" -> "No token report"
         window.unit == "%" -> "No comparison"
         else -> "No reading"

@@ -17,7 +17,7 @@ import me.nanova.quotaman.domain.BrowserConnectResult
 import me.nanova.quotaman.domain.BrowserSignIn
 import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.DeviceSignInProgress
-import me.nanova.quotaman.domain.GrokImportResult
+import me.nanova.quotaman.domain.GrokBillingResult
 import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.ProviderAccess
@@ -93,8 +93,10 @@ class MonitorViewModelTest {
             override suspend fun cancelBrowserSignIn(startedBefore: Long) = Unit
             override suspend fun refresh(provider: Provider) = Unit
             override suspend fun markRefreshFailed(provider: Provider) = Unit
-            override suspend fun importGrokHistory(documentUri: String) = GrokImportResult.AccountUnavailable
-            override suspend fun forgetGrokCsvLink() = Unit
+            override suspend fun connectGrokDashboard(onProgress: (DeviceSignInProgress) -> Unit) =
+                BrowserConnectResult.Failure.UNAVAILABLE
+            override suspend fun linkGrokBilling(onProgress: (DeviceSignInProgress) -> Unit) = GrokBillingResult.UNAVAILABLE
+            override suspend fun unlinkGrokBilling() = Unit
             override suspend fun disconnect(provider: Provider) = Unit
             override suspend fun setWidgetProvider(provider: Provider, visible: Boolean) = Unit
             override suspend fun setPreviewWindows(provider: Provider, widget: Boolean, windowIds: Set<String>) = Unit

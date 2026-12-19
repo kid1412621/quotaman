@@ -2,7 +2,6 @@ package me.nanova.quotaman.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import java.time.LocalDate
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.AlertPreferences
 import me.nanova.quotaman.domain.AppSettings
@@ -12,7 +11,7 @@ import me.nanova.quotaman.domain.BrowserConnectResult
 import me.nanova.quotaman.domain.BrowserSignIn
 import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.Provider
-import me.nanova.quotaman.domain.GrokImportResult
+import me.nanova.quotaman.domain.GrokBillingResult
 import me.nanova.quotaman.domain.ProviderOrderTarget
 import me.nanova.quotaman.domain.QuotaRepository
 import me.nanova.quotaman.domain.RefreshQuotas
@@ -66,62 +65,48 @@ class MonitorViewModel(
 
     fun setDemo(enabled: Boolean) = change { repository.setDemo(enabled) }
 
-    private val mutableGrokReview = MutableStateFlow<GrokImportResult.Review?>(null)
-    val grokReview = mutableGrokReview.asStateFlow()
-
-    fun dismissGrokReview() { mutableGrokReview.value = null }
-
-    fun importGrokHistory(uri: String, onImported: (LocalDate) -> Unit) {
-        dismissGrokReview()
-        handleGrokImport(onImported) { repository.importGrokHistory(uri) }
+    fun connect(provider: Provider, credential: String) = connectUsing(provider) {
+        BrowserConnectResult.Completed(repository.connect(provider, credential))
     }
 
-    fun confirmGrokImport(rememberLink: Boolean, onImported: (LocalDate) -> Unit) {
-        val review = mutableGrokReview.value ?: return
-        if (mutableGrokReview.compareAndSet(review, null)) handleGrokImport(onImported) { review.confirm(rememberLink) }
+    fun unlinkGrokBilling() = change {
+        repository.unlinkGrokBilling()
+        mutableMessage.value = "Billing session removed. Saved totals are unchanged."
     }
 
-    fun forgetGrokCsvLink() {
-        dismissGrokReview()
-        change {
-            repository.forgetGrokCsvLink()
-            mutableMessage.value = "Forgot the CSV account link. Saved usage is unchanged."
-        }
-    }
-
-    private fun handleGrokImport(onImported: (LocalDate) -> Unit, action: suspend () -> GrokImportResult) {
-        viewModelScope.launch {
+    fun linkGrokBilling() {
+        if (!mutableConnecting.compareAndSet(false, true)) return
+        clearConnectionFeedback()
+        connectionJob = viewModelScope.launch {
             try {
-                mutableMessage.value = when (val result = action()) {
-                    is GrokImportResult.Review -> {
-                        mutableGrokReview.value = result
-                        return@launch
+                val result = repository.linkGrokBilling { mutableDeviceProgress.value = it }
+                if (!isActive) return@launch
+                mutableConnectionError.value = when (result) {
+                    GrokBillingResult.LINKED -> {
+                        mutableConnectedProvider.value = Provider.GROK
+                        mutableMessage.value = "Billing V2 linked. Syncing daily tokens…"
+                        onDataChanged()
+                        null
                     }
-                    is GrokImportResult.Imported -> {
-                        onImported(result.latest)
-                        val changed = result.days - result.unchanged
-                        if (changed > 0) onDataChanged()
-                        when {
-                            changed == 0 -> "Already imported. All daily token totals match."
-                            result.unchanged > 0 -> "Updated ${changed} ${if (changed == 1) "day" else "days"}. ${result.unchanged} unchanged."
-                            else -> "Imported Grok Build and Cursor tokens for ${result.days} ${if (result.days == 1) "day" else "days"}."
-                        }
-                    }
-                    GrokImportResult.AccountMismatch -> "Couldn’t identify one matching user. Choose a personal Grok CSV."
-                    GrokImportResult.NoMatchingRows -> "No Grok Build or Cursor tokens in this account’s last 91 days."
-                    GrokImportResult.InvalidFile -> "Couldn’t read the file. Choose an xAI usage CSV."
-                    GrokImportResult.AccountUnavailable -> "Check your personal Grok connection in Accounts and try again."
+                    GrokBillingResult.ACCOUNT_MISMATCH ->
+                        "Couldn’t match the personal account. Use the same verified email as your Grok sign-in."
+                    GrokBillingResult.EXPIRED -> "Approval expired or was declined. Sign in again."
+                    GrokBillingResult.NETWORK -> "Couldn’t reach the billing service. Try again later."
+                    GrokBillingResult.UNAVAILABLE -> "Couldn’t verify personal Billing V2 access for this account."
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                mutableMessage.value = "Couldn’t save Grok usage. Try importing again."
+                mutableConnectionError.value = "Couldn’t complete the billing connection."
+            } finally {
+                mutableDeviceProgress.value = null
+                mutableConnecting.value = false
             }
         }
     }
 
-    fun connect(provider: Provider, credential: String) = connectUsing(provider) {
-        BrowserConnectResult.Completed(repository.connect(provider, credential))
+    fun connectGrokDashboard() = connectUsing(Provider.GROK) {
+        repository.connectGrokDashboard { mutableDeviceProgress.value = it }
     }
 
     fun connectWithDeviceCode(provider: Provider) = connectUsing(provider) {

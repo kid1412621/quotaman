@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "In Monitoring & alerts, turn on Reset reminder only when low. A window above the low-quota threshold skips its reset reminder. A window at or below that threshold still notifies at the estimated reset. ($GITHUB_SHA)" \
+            --release-notes "Quotaman 0.2.22 (37) adds Grok Build daily token sync. Dashboard tries to sync automatically. For device code, open Burn → Grok Build → Link Billing V2. Switching sign-in methods clears Grok history and any billing link. This build also improves refresh error handling and keeps workspace histories separate. ($GITHUB_SHA)" \
             --non-interactive

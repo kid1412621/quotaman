@@ -19,7 +19,13 @@ internal class StoredCredential(
     val accountId: String? = null,
     val sessionCookie: String? = null,
     val githubClientId: String? = null,
-)
+    val grokDashboardKey: String? = null,
+    val grokBillingSession: GrokBillingSession? = null,
+) {
+    fun withGrokBilling(session: GrokBillingSession?) = StoredCredential(
+        accessToken, refreshToken, expiresAt, accountId, sessionCookie, githubClientId, grokDashboardKey, session,
+    )
+}
 
 internal sealed interface DeviceAuthorization {
     data class Authorized(val credential: StoredCredential) : DeviceAuthorization

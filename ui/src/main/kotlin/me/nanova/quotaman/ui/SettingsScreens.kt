@@ -92,6 +92,66 @@ internal fun SettingsList(content: LazyListScope.() -> Unit) {
     )
 }
 
+@Composable
+internal fun GrokBillingDialog(
+    model: MonitorViewModel, openApprovalUrl: (String) -> Unit, linked: Boolean, dismiss: () -> Unit,
+) {
+    val connecting by model.connecting.collectAsStateWithLifecycle()
+    val progress by model.deviceProgress.collectAsStateWithLifecycle()
+    val error by model.connectionError.collectAsStateWithLifecycle()
+    val connected by model.connectedProvider.collectAsStateWithLifecycle()
+    val approval = progress as? BrowserApproval
+    var opened by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(approval?.verificationUrl) {
+        if (approval != null && !opened) {
+            opened = true
+            openApprovalUrl(approval.verificationUrl)
+        }
+    }
+    LaunchedEffect(connected) {
+        if (connected == Provider.GROK) {
+            model.clearConnectionFeedback()
+            dismiss()
+        }
+    }
+    val close = {
+        model.cancelConnection()
+        dismiss()
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Grok Billing V2") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when {
+                    progress == DeviceSignInProgress.CheckingQuota -> Text("Checking your account and billing access…")
+                    connecting -> Text("Approve sign-in in your browser, then return here.")
+                    else -> {
+                        Text("Sign in through Cursor with the same personal Grok account. Quotaman checks that the accounts match and syncs up to 91 days of daily tokens.")
+                        Text("Quotaman encrypts this session on your device and renews it automatically when possible. Your quota sign-in stays connected.")
+                        if (linked) TextButton(onClick = {
+                            model.unlinkGrokBilling()
+                            dismiss()
+                        }) { Text("Remove billing session") }
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (approval != null) {
+                TextButton(onClick = { openApprovalUrl(approval.verificationUrl) }) { Text("Open browser") }
+            } else if (!connecting) {
+                TextButton(onClick = {
+                    opened = false
+                    model.linkGrokBilling()
+                }) { Text(if (linked) "Link again" else "Sign in") }
+            }
+        },
+        dismissButton = { TextButton(onClick = close) { Text(if (connecting) "Cancel" else "Close") } },
+    )
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AccountsScreen(
@@ -250,13 +310,17 @@ internal fun AccountsScreen(
     connectProvider?.takeIf { connectionMethod != null }?.let { provider ->
         val providerAccess = access.getValue(provider)
         val manualEntry = connectionMethod == ConnectionMethod.PERSONAL_ACCESS_TOKEN
+        val dashboard = connectionMethod == ConnectionMethod.GROK_DASHBOARD
+        val code = deviceProgress as? BrowserApproval
+        val userCode = code?.code
         val browserSignInMethod = connectionMethod == ConnectionMethod.BROWSER_OAUTH
         val browserCode = rememberSaveable(provider) { mutableStateOf("") }
         LaunchedEffect(provider, browserSignInMethod) {
             if (browserSignInMethod && browserSignIn == null) model.startBrowserSignIn(provider)
         }
-        LaunchedEffect(browserSignIn?.authorizationUrl) {
-            val url = browserSignIn?.authorizationUrl ?: return@LaunchedEffect
+        val approvalUrl = if (dashboard) code?.verificationUrl else browserSignIn?.authorizationUrl
+        LaunchedEffect(approvalUrl) {
+            val url = approvalUrl ?: return@LaunchedEffect
             if (!openedBrowser) {
                 openedBrowser = true
                 openApprovalUrl(url)
@@ -268,7 +332,6 @@ internal fun AccountsScreen(
             model.cancelConnection()
             connectProvider = null
         }
-        val code = deviceProgress as? BrowserApproval
         val action = if (provider in state.accounts) "Reconnect" else "Connect"
         AlertDialog(
             onDismissRequest = close,
@@ -278,7 +341,20 @@ internal fun AccountsScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (manualEntry && prompt != null) {
+                    if (dashboard) {
+                        when {
+                            deviceProgress == DeviceSignInProgress.CheckingQuota -> Text("Checking Grok dashboard access…")
+                            connecting -> Text("Approve sign-in in the browser. Return here if the page stays open.")
+                            else -> {
+                                Text("Sign in with Grok Build through Cursor to sync personal token totals and model limits.")
+                                Text("Approval creates a 90-day Quotaman user API key. It can run paid agents. Quotaman uses it only to read usage and stores it encrypted on this device.")
+                                Text("Disconnecting removes the local copy. Revoke keys in the Grok dashboard, including after a failed or cancelled setup.")
+                                if (state.accounts[provider]?.connectionMethod == ConnectionMethod.DEVICE_CODE) {
+                                    Text("Switching replaces your xAI connection and its local history after quota access is verified.")
+                                }
+                            }
+                        }
+                    } else if (manualEntry && prompt != null) {
                         Text(prompt.instructions)
                         TextButton(shapes = ButtonDefaults.shapes(), onClick = { openUrl(prompt.setupUrl) }) { Text(prompt.setupLabel) }
                         OutlinedSecureTextField(
@@ -321,7 +397,7 @@ internal fun AccountsScreen(
                         ) { Text(if (connectionError != null) "Start sign-in again" else "Open the sign-in page again") }
                     } else {
                         when {
-                            code != null -> {
+                            code != null && userCode != null -> {
                                 Text("Enter or confirm this code on ${code.siteName} and approve access. If the page stays open after approval, close it to return here.")
                                 Surface(
                                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -329,7 +405,7 @@ internal fun AccountsScreen(
                                     shape = MaterialTheme.shapes.large,
                                 ) {
                                     Text(
-                                        code.code,
+                                        userCode,
                                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                         style = MaterialTheme.typography.headlineSmall,
                                     )
@@ -363,9 +439,16 @@ internal fun AccountsScreen(
                         enabled = browserCode.value.isNotBlank() && !connecting,
                         onClick = { model.finishBrowserSignIn(provider, browserCode.value) },
                     ) { Text(action) }
-                    code != null -> Button(shapes = ButtonDefaults.shapes(), onClick = {
+                    dashboard && code != null -> Button(shapes = ButtonDefaults.shapes(), onClick = {
+                        openApprovalUrl(code.verificationUrl)
+                    }) { Text("Reopen browser") }
+                    dashboard -> Button(shapes = ButtonDefaults.shapes(), enabled = !connecting, onClick = {
+                        openedBrowser = false
+                        model.connectGrokDashboard()
+                    }) { Text("Sign in and create key") }
+                    code != null && userCode != null -> Button(shapes = ButtonDefaults.shapes(), onClick = {
                         scope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("${code.siteName} approval code", code.code)))
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("${code.siteName} approval code", userCode)))
                             if (model.deviceProgress.value == code) openApprovalUrl(code.verificationUrl)
                         }
                     }) { Text("Copy code and open ${code.siteName}") }
@@ -379,7 +462,11 @@ internal fun AccountsScreen(
         AlertDialog(
             onDismissRequest = { disconnectProvider = null },
             title = { Text("Disconnect ${provider.label}?") },
-            text = { Text("This removes the saved sign-in, readings and daily burn history, and cancels this provider’s alerts.") },
+            text = {
+                val revoke = if (state.accounts[provider]?.connectionMethod == ConnectionMethod.GROK_DASHBOARD)
+                    " Revoke the Quotaman API key separately in the Grok dashboard." else ""
+                Text("This removes the saved sign-in, readings and daily burn history, and cancels this provider’s alerts.$revoke")
+            },
             confirmButton = {
                 Button(
                     shapes = ButtonDefaults.shapes(),

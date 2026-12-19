@@ -1,8 +1,7 @@
 package me.nanova.quotaman.data
 
 import android.content.Context
-import android.net.Uri
-import me.nanova.quotaman.domain.GrokImportResult
+import me.nanova.quotaman.domain.GrokBillingResult
 import me.nanova.quotaman.domain.withGrokTokens
 import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
@@ -10,6 +9,7 @@ import me.nanova.quotaman.domain.AlertPreferences
 import me.nanova.quotaman.domain.AppSettings
 import me.nanova.quotaman.domain.BatteryWidgetLayout
 import me.nanova.quotaman.domain.DeviceSignInProgress
+import me.nanova.quotaman.domain.TokenReportStatus
 import me.nanova.quotaman.domain.BrowserCallback
 import me.nanova.quotaman.domain.BrowserConnectResult
 import me.nanova.quotaman.domain.BrowserSignIn
@@ -54,7 +54,6 @@ class AndroidQuotaRepository(
     antigravityClientId: String = "",
     antigravityClientSecret: String = "",
 ) : QuotaRepository {
-    private val contentResolver = context.contentResolver
     private val preferences = context.getSharedPreferences("quotaman", Context.MODE_PRIVATE)
     private val accounts = AccountStore(preferences)
     private val copilot = CopilotAdapter(clock)
@@ -158,6 +157,22 @@ class AndroidQuotaRepository(
             val attempt = beginConnection(provider)
             saveConnection(provider, attempt, ConnectionMethod.PERSONAL_ACCESS_TOKEN, StoredCredential(clean))
         }
+
+    override suspend fun connectGrokDashboard(
+        onProgress: (DeviceSignInProgress) -> Unit,
+    ): BrowserConnectResult = withContext(Dispatchers.IO) {
+        val attempt = beginConnection(Provider.GROK)
+        when (val result = grok.dashboard.authorize(onProgress)) {
+            is DeviceAuthorization.Rejected -> result.reason
+            is DeviceAuthorization.Authorized -> {
+                coroutineContext.ensureActive()
+                onProgress(DeviceSignInProgress.CheckingQuota)
+                BrowserConnectResult.Completed(saveConnection(
+                    Provider.GROK, attempt, ConnectionMethod.GROK_DASHBOARD, result.credential,
+                ))
+            }
+        }
+    }
 
     override suspend fun connectWithDeviceCode(
         provider: Provider,
@@ -300,11 +315,14 @@ class AndroidQuotaRepository(
                 is FetchResult.Failed -> result.status
                 is FetchResult.Success -> {
                     val saved = result.credential ?: credential
-                    val encrypted = accounts.encrypt(provider, saved) ?: return@withLock AccountStatus.REFRESH_FAILED
-                    coroutineContext.ensureActive()
+                    val previous = accounts.credential(provider)
                     val existing = state.value.accounts[provider]?.takeIf {
-                        accounts.credential(provider)?.matchesBurnAccount(provider, saved) == true
+                        previous?.matchesBurnAccount(provider, saved) == true
                     }
+                    val linked = if (existing?.grokBillingLinked == true)
+                        saved.withGrokBilling(previous?.grokBillingSession) else saved
+                    val encrypted = accounts.encrypt(provider, linked) ?: return@withLock AccountStatus.REFRESH_FAILED
+                    coroutineContext.ensureActive()
                     val baseline = existing?.copy(connectionMethod = method)
                         ?: Account(AccountStatus.CONNECTED, connectionMethod = method)
                     val account = baseline.applyReading(provider, result)
@@ -364,74 +382,148 @@ class AndroidQuotaRepository(
         return refreshed(result.reading, zone, result.dailyTokens)
     }
 
-    override suspend fun importGrokHistory(documentUri: String): GrokImportResult = withContext(Dispatchers.IO) {
+    private fun liveGrok(): Account? = state.value.takeUnless { it.demo }?.accounts?.get(Provider.GROK)
+        ?.takeIf { it.status == AccountStatus.CONNECTED }
+
+    override suspend fun linkGrokBilling(
+        onProgress: (DeviceSignInProgress) -> Unit,
+    ): GrokBillingResult = withContext(Dispatchers.IO) {
         val provider = Provider.GROK
         val lock = locks.getValue(provider)
-        val (attempt, ids, remembered) = lock.withLock {
-            val account = state.value.takeUnless { it.demo }?.accounts?.get(provider)
-                ?: return@withContext GrokImportResult.AccountUnavailable
-            val ids = accounts.credential(provider)?.grokImportIds().orEmpty()
-            if (ids.isEmpty()) return@withContext GrokImportResult.AccountUnavailable
-            Triple(connectionAttempts.getValue(provider), ids, account.grokCsvLink)
+        val attempt = lock.withLock {
+            if (liveGrok() == null) return@withContext GrokBillingResult.UNAVAILABLE
+            connectionAttempts.getValue(provider)
         }
-        val zone = ZoneId.systemDefault()
-        val today = clock.instant().atZone(zone).toLocalDate()
-        val parsed = try {
-            val uri = Uri.parse(documentUri)
-            require(uri.scheme == "content")
-            requireNotNull(contentResolver.openInputStream(uri)).reader(Charsets.UTF_8).use {
-                readGrokTokens(it, ids, today, zone)
+        try {
+            val token = grok.dashboard.browserSession(onProgress, forBilling = true)
+                ?: return@withContext GrokBillingResult.EXPIRED
+            coroutineContext.ensureActive()
+            onProgress(DeviceSignInProgress.CheckingQuota)
+            val billing = GrokBilling(token.access)
+            val snapshot = lock.withLock {
+                if (attempt != connectionAttempts[provider]) return@withContext GrokBillingResult.UNAVAILABLE
+                val account = liveGrok() ?: return@withContext GrokBillingResult.UNAVAILABLE
+                val credential = accounts.credential(provider) ?: return@withContext GrokBillingResult.UNAVAILABLE
+                if (credential.grokDashboardKey == null &&
+                    credential.expiresAt?.isBefore(clock.instant().plusSeconds(30)) == true
+                ) {
+                    (renewCredential(provider, account, grok, credential) as? DeviceAuthorization.Authorized)
+                        ?.credential ?: return@withContext GrokBillingResult.EXPIRED
+                } else credential
             }
-        } catch (_: GrokAccountMismatch) {
-            return@withContext GrokImportResult.AccountMismatch
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return@withContext GrokImportResult.InvalidFile
-        }
-        parsed.importOrReview(ids.first().maskedGrokId(), remembered, verifiedEmail = {
+            if (!billing.matches(snapshot) { grok.verifiedEmail(snapshot) }) {
+                return@withContext GrokBillingResult.ACCOUNT_MISMATCH
+            }
+            billing.checkAccess(clock.instant())
             lock.withLock {
-                val account = state.value.takeUnless { it.demo }?.accounts?.get(provider) ?: return@withLock null
-                if (connectionAttempts[provider] != attempt) return@withLock null
-                var credential = accounts.credential(provider) ?: return@withLock null
-                if (credential.grokImportIds() != ids) return@withLock null
-                if (credential.expiresAt?.isBefore(clock.instant().plusSeconds(30)) == true) {
-                    if (credential.refreshToken == null) return@withLock null
-                    val renewed = renewCredential(provider, account, grok, credential)
-                    credential = (renewed as? DeviceAuthorization.Authorized)?.credential ?: return@withLock null
-                    if (credential.grokImportIds() != ids) return@withLock null
+                coroutineContext.ensureActive()
+                val account = liveGrok() ?: return@withContext GrokBillingResult.UNAVAILABLE
+                val current = accounts.credential(provider) ?: return@withContext GrokBillingResult.UNAVAILABLE
+                if (attempt != connectionAttempts[provider] || !snapshot.matchesBurnAccount(provider, current)) {
+                    return@withContext GrokBillingResult.ACCOUNT_MISMATCH
                 }
-                grok.verifiedEmail(credential)
+                setBillingSession(account, current, token)
+                GrokBillingResult.LINKED
             }
-        }) { days, newLink ->
-            // Recheck the connection after the picker or review dialog. Commit the
-            // previewed totals directly, without reopening a potentially changed file.
-            withContext(Dispatchers.IO) {
-                lock.withLock {
-                    val account = state.value.takeUnless { it.demo }?.accounts?.get(provider)
-                    if (account == null || account.grokCsvLink != remembered || connectionAttempts[provider] != attempt ||
-                        accounts.credential(provider)?.grokImportIds() != ids
-                    ) return@withLock GrokImportResult.AccountUnavailable
-                    val updated = account.withGrokTokens(days, today)
-                        .copy(grokCsvLink = newLink ?: remembered)
-                    if (updated != account) saveGrokImport(updated)
-                    val unchanged = days.keys.count { account.burn[it] == updated.burn[it] }
-                    GrokImportResult.Imported(days.size, days.keys.max(), unchanged)
-                }
-            }
+        } catch (_: GrokBillingAuthRequired) {
+            GrokBillingResult.EXPIRED
+        } catch (_: IOException) {
+            GrokBillingResult.NETWORK
+        } catch (_: JSONException) {
+            GrokBillingResult.UNAVAILABLE
         }
     }
 
-    override suspend fun forgetGrokCsvLink(): Unit = withContext(Dispatchers.IO) {
+    override suspend fun unlinkGrokBilling() = withContext(Dispatchers.IO) {
         locks.getValue(Provider.GROK).withLock {
             val account = state.value.accounts[Provider.GROK] ?: return@withLock
-            if (account.grokCsvLink != null) saveGrokImport(account.copy(grokCsvLink = null))
+            val credential = accounts.credential(Provider.GROK) ?: return@withLock
+            setBillingSession(account, credential, null)
         }
     }
 
-    private fun saveGrokImport(account: Account) {
-        if (!accounts.writeAccount(Provider.GROK, account)) throw IOException("Could not save Grok history")
-        mutableState.update { it.copy(accounts = it.accounts + (Provider.GROK to account)) }
+    private fun setBillingSession(account: Account, credential: StoredCredential, token: GrokBillingSession?) {
+        val provider = Provider.GROK
+        val encrypted = accounts.encrypt(provider, credential.withGrokBilling(token))
+            ?: throw IOException("Could not encrypt billing session")
+        val updated = account.copy(
+            grokBillingLinked = token != null, grokHistoryAt = null,
+            reading = account.reading?.copy(tokenReportStatus = null),
+        )
+        if (!accounts.writeAccount(provider, updated, encrypted)) throw IOException("Could not save billing session")
+        connectionAttempts[provider] = connectionAttempts.getValue(provider) + 1
+        mutableState.update { it.copy(accounts = it.accounts + (provider to updated)) }
+    }
+
+    fun needsGrokHistory(): Boolean {
+        val account = liveGrok() ?: return false
+        if (!account.grokBillingLinked && account.connectionMethod != ConnectionMethod.GROK_DASHBOARD) return false
+        val fetched = account.reading?.fetchedAt ?: return false
+        return account.grokHistoryAt?.let { it < fetched } ?: true
+    }
+
+    suspend fun syncGrokHistory(): Boolean = withContext(Dispatchers.IO) {
+        val provider = Provider.GROK
+        val lock = locks.getValue(provider)
+        val (attempt, credential, previous) = lock.withLock {
+            if (!needsGrokHistory()) return@withContext true
+            val account = liveGrok() ?: return@withContext true
+            val credential = accounts.credential(provider) ?: return@withContext true
+            Triple(connectionAttempts.getValue(provider), credential, account.grokHistoryAt)
+        }
+        val now = clock.instant()
+        val zone = ZoneId.systemDefault()
+        var retry = false
+        val days = try {
+            val session = credential.grokBillingSession
+            val token = if (session != null && session.needsRenewal(now)) {
+                // Serialize refresh-token rotation with quota refresh, unlink and account changes.
+                lock.withLock {
+                    val account = liveGrok() ?: return@withContext true
+                    if (connectionAttempts[provider] != attempt) return@withContext !needsGrokHistory()
+                    val current = accounts.credential(provider) ?: return@withContext true
+                    val latest = current.grokBillingSession ?: throw GrokBillingAuthRequired()
+                    if (latest.access != session.access) return@withLock latest.access
+                    val renewed = grok.dashboard.renewBilling(latest)
+                    val encrypted = accounts.encrypt(provider, current.withGrokBilling(renewed))
+                        ?: throw IOException("Could not encrypt renewed session")
+                    if (!accounts.writeAccount(provider, account, encrypted)) throw IOException("Could not save renewal")
+                    renewed.access
+                }
+            } else grok.dashboard.billingToken(credential)
+            GrokBilling(token).history(previous, now, zone)
+        } catch (_: GrokBillingAuthRequired) {
+            null
+        } catch (_: IOException) {
+            retry = true
+            null
+        } catch (_: JSONException) {
+            null
+        }
+        lock.withLock {
+            coroutineContext.ensureActive()
+            val account = liveGrok() ?: return@withContext true
+            if (connectionAttempts[provider] != attempt || account.grokHistoryAt != previous) {
+                return@withContext !needsGrokHistory()
+            }
+            val status = when {
+                retry -> TokenReportStatus.UNAVAILABLE
+                days == null -> TokenReportStatus.UNREADABLE
+                days.isEmpty() -> TokenReportStatus.EMPTY
+                else -> TokenReportStatus.RECEIVED
+            }
+            val today = now.atZone(zone).toLocalDate()
+            val updated = account.withGrokTokens(days.orEmpty(), today).copy(
+                reading = account.reading?.copy(tokenReportStatus = status),
+                grokHistoryAt = if (days == null) previous else now,
+                grokBillingDates = (account.grokBillingDates + days.orEmpty().keys)
+                    .filterTo(mutableSetOf()) { it in today.minusDays(90)..today },
+            )
+            if (!accounts.writeAccount(provider, updated)) return@withContext false
+            mutableState.update { it.copy(accounts = it.accounts + (provider to updated)) }
+            // A refresh that finished while pages were loading needs its own follow-up.
+            if (days == null) !retry else !needsGrokHistory()
+        }
     }
 
     private fun liveCopilot(): Account? = state.value.takeUnless { it.demo }?.accounts?.get(Provider.COPILOT)
@@ -512,6 +604,10 @@ class AndroidQuotaRepository(
         // A rotated refresh token cannot be used again, so the replacement is stored before returning.
         val authorization = adapter.renew(credential) ?: adapter.deviceAuth?.renew(credential) ?: return@withContext null
         if (authorization is DeviceAuthorization.Authorized) {
+            // A rotated device token must never carry a linked billing session to another user.
+            if (provider == Provider.GROK && credential.changesBurnAccount(provider, authorization.credential)) {
+                return@withContext DeviceAuthorization.Rejected(BrowserConnectResult.Failure.EXPIRED)
+            }
             val encrypted = accounts.encrypt(provider, authorization.credential)
             if (encrypted == null || !accounts.writeAccount(provider, account, encrypted)) {
                 return@withContext DeviceAuthorization.Rejected(BrowserConnectResult.Failure.NETWORK)

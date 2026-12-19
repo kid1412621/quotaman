@@ -19,6 +19,26 @@ class BurnTest {
     )
     private val account = Account(AccountStatus.CONNECTED, snapshot(0, 90.0, 120.0))
 
+    @Test fun grokCalendarUsesOneDailySeriesAndPreservesActivityOnQuotaOnlyDays() {
+        val yesterday = day.minusDays(1)
+        val grok = Account(AccountStatus.CONNECTED, Reading(
+            listOf(Allowance("build", "Weekly limit", "%", remainingPercent = 80.0)), start
+        ), burn = mapOf(day to mapOf("build:%" to 20.0)))
+        fun monitor(account: Account) =
+            MonitorState(false, emptyMap(), mapOf(Provider.GROK to account), emptySet(), emptyMap())
+        assertEquals("build:%", monitor(grok).calendarSeries(Provider.GROK, yesterday, day).single().key)
+        val state = monitor(grok.withGrokTokens(mapOf(yesterday to 120L), day))
+        val display = state.calendarSeries(Provider.GROK, yesterday, day)
+        assertEquals(dailyTokensBurnKey, display.selectedBurnSeries("build:%").key)
+        assertEquals(listOf(120.0, null), display.single().values)
+        val overall = state.combinedBurn(listOf(Provider.GROK), yesterday, day)
+        assertEquals(listOf(120.0, null), overall.first().values)
+        assertEquals(listOf(1.0, 1.0), overall.last().values)
+        assertEquals("build:%", state.calendarSeries(Provider.GROK, day, day).single().key)
+        val zero = monitor(grok.withGrokTokens(mapOf(day to 0L), day))
+        assertEquals(listOf(0.0), zero.calendarSeries(Provider.GROK, day, day).single().values)
+    }
+
     @Test fun localDayAndWindowsStaySeparate() {
         val next = account.refreshed(snapshot(15, 75.0, 300.0), zone)
             .refreshed(snapshot(30, 70.0, 500.0), zone)

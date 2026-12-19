@@ -123,10 +123,13 @@ data class Account(
     val connectionMethod: ConnectionMethod? = null,
     val burn: BurnHistory = emptyMap(),
     val dailyReports: Map<LocalDate, DailyReport> = emptyMap(),
-    val grokCsvLink: String? = null,
+    val grokHistoryAt: Instant? = null,
+    val grokBillingLinked: Boolean = false,
+    val grokBillingDates: Set<LocalDate> = emptySet(),
 )
 
 enum class ConnectionMethod(val title: String, val description: String, val preference: Int) {
+    GROK_DASHBOARD("Grok dashboard", "Sign in through Cursor for model allowances and automatic personal token history.", 1),
     BROWSER_OAUTH("Sign in with browser", "Sign in on the provider's website and authorize access to your account.", 2),
     WEB_SESSION("Sign in within app", "Sign in here and save your session securely on this device.", 1),
     DEVICE_CODE("Device code", "Copy a one-time code and enter it on the provider's website to approve access.", 0),
@@ -219,7 +222,7 @@ sealed interface DeviceSignInProgress {
     data object CheckingQuota : DeviceSignInProgress
 }
 
-data class BrowserApproval(val code: String, val verificationUrl: String, val siteName: String) : DeviceSignInProgress
+data class BrowserApproval(val code: String?, val verificationUrl: String, val siteName: String) : DeviceSignInProgress
 
 sealed interface BrowserConnectResult {
     data class Completed(val status: AccountStatus) : BrowserConnectResult
@@ -329,23 +332,7 @@ fun List<Provider>.moveProvider(provider: Provider, earlier: Boolean): List<Prov
     }
 }
 
-sealed interface GrokImportResult {
-    data class Imported(val days: Int, val latest: LocalDate, val unchanged: Int = 0) : GrokImportResult
-    enum class EmailCheck { NO_SINGLE_ADDRESS, UNVERIFIED, DIFFERENT }
-    class Review(
-        val connectedId: String,
-        val fileId: String,
-        val days: Int,
-        val first: LocalDate,
-        val latest: LocalDate,
-        val emailCheck: EmailCheck,
-        val confirm: suspend (remember: Boolean) -> GrokImportResult,
-    ) : GrokImportResult
-    data object AccountMismatch : GrokImportResult
-    data object NoMatchingRows : GrokImportResult
-    data object InvalidFile : GrokImportResult
-    data object AccountUnavailable : GrokImportResult
-}
+enum class GrokBillingResult { LINKED, ACCOUNT_MISMATCH, EXPIRED, UNAVAILABLE, NETWORK }
 
 interface QuotaRepository {
     val state: StateFlow<MonitorState>
@@ -354,6 +341,9 @@ interface QuotaRepository {
     suspend fun refreshDemo()
     suspend fun connect(provider: Provider, credential: String): AccountStatus
     suspend fun connectWithDeviceCode(provider: Provider, onProgress: (DeviceSignInProgress) -> Unit): BrowserConnectResult
+    suspend fun connectGrokDashboard(onProgress: (DeviceSignInProgress) -> Unit): BrowserConnectResult
+    suspend fun linkGrokBilling(onProgress: (DeviceSignInProgress) -> Unit): GrokBillingResult
+    suspend fun unlinkGrokBilling()
     suspend fun connectWithWebSession(provider: Provider, sessionCookie: String, pageUrl: String): AccountStatus
     fun invalidateBrowserSignIns(): Long
     suspend fun startBrowserSignIn(provider: Provider): BrowserSignIn?
@@ -366,8 +356,6 @@ interface QuotaRepository {
     suspend fun cancelBrowserSignIn(startedBefore: Long)
     suspend fun refresh(provider: Provider)
     suspend fun markRefreshFailed(provider: Provider)
-    suspend fun importGrokHistory(documentUri: String): GrokImportResult
-    suspend fun forgetGrokCsvLink()
     suspend fun disconnect(provider: Provider)
     suspend fun setWidgetProvider(provider: Provider, visible: Boolean)
     suspend fun setPreviewWindows(provider: Provider, widget: Boolean, windowIds: Set<String>)

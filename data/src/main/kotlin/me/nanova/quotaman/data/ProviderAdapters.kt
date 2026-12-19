@@ -33,6 +33,9 @@ internal fun StoredCredential.matchesBurnAccount(provider: Provider, other: Stor
         return accessToken == other.accessToken
     }
     if (accountId != other.accountId) return false
+    if (provider == Provider.GROK && (grokDashboardKey != null || other.grokDashboardKey != null)) {
+        return grokDashboardKey != null && other.grokDashboardKey != null && !accountId.isNullOrBlank()
+    }
     if (!sessionCookie.isNullOrBlank() && sessionCookie == other.sessionCookie) return true
     if (accessToken.isNotBlank() && accessToken == other.accessToken) return true
     if (provider == Provider.COPILOT) return (accountId?.toLongOrNull() ?: 0) > 0

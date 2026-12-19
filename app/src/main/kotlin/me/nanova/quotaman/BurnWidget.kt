@@ -96,7 +96,7 @@ private fun BurnContent(state: MonitorState, prefs: Preferences) {
     val selected = prefs[providerKey]?.takeIf { it in choices } ?: choices.first()
     val provider = providers.find { it.name == selected }
     val windows = if (provider == null) state.combinedBurn(providers, start, today)
-        else state.providerBurn(provider, start, today)
+        else state.calendarSeries(provider, start, today)
     val window = windows.selectedBurnSeries(prefs[windowKey])
     val amount = window.values.last()?.let {
         val value = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(it)
@@ -106,7 +106,6 @@ private fun BurnContent(state: MonitorState, prefs: Preferences) {
             else -> "$value ${window.unit}"
         }
     } ?: when {
-        window.unit == "tokens" && provider == Provider.GROK -> "No import"
         window.unit == "tokens" -> "No token report"
         window.unit == "%" -> "No comparison"
         else -> "No reading"

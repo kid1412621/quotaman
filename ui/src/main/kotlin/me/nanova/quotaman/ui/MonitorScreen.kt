@@ -100,6 +100,12 @@ fun MonitorScreen(
     val snackbars = remember { SnackbarHostState() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var tab by rememberSaveable { mutableStateOf("Quota") }
+    var billingDialog by rememberSaveable { mutableStateOf(false) }
+    if (billingDialog) {
+        GrokBillingDialog(viewModel, openApprovalUrl, state.accounts[Provider.GROK]?.grokBillingLinked == true) {
+            billingDialog = false
+        }
+    }
     var detail by rememberSaveable { mutableStateOf<Provider?>(null) }
     val quotaGrid = rememberLazyGridState()
     val burnState = rememberSaveableStateHolder()
@@ -277,16 +283,14 @@ fun MonitorScreen(
                                             openBurn(MonitorLink.Burn(provider))
                                         }
                                         route == "Burn" -> burnState.SaveableStateProvider("Burn") {
-                                            val grokReview by viewModel.grokReview.collectAsStateWithLifecycle()
                                             BurnScreen(
                                                 state, now.atZone(ZoneId.systemDefault()).toLocalDate(),
                                                 request = burnRequest, onHandled = { burnRequest = null },
                                                 onAccounts = { navigate("Accounts") },
-                                                onGrokImport = viewModel::importGrokHistory,
-                                                grokReview = grokReview,
-                                                onGrokConfirm = viewModel::confirmGrokImport,
-                                                onGrokDismiss = viewModel::dismissGrokReview,
-                                                onForgetGrokLink = viewModel::forgetGrokCsvLink,
+                                                onGrokBilling = {
+                                                    viewModel.clearConnectionFeedback()
+                                                    billingDialog = true
+                                                },
                                                 onGrokUsage = { openUrl(viewModel.access.getValue(Provider.GROK).url) },
                                             )
                                         }

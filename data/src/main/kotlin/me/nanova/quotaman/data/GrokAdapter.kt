@@ -30,21 +30,23 @@ internal class GrokAdapter(
     private val get: (String, Map<String, String>) -> Response = { url, headers -> requestJson(url, headers) },
 ) : ProviderAdapter {
     override val deviceAuth: DeviceAuth = GrokDeviceAuth(clock)
+    val dashboard = GrokDashboard(clock)
 
     override val access = ProviderAccess(
         note = "Connect your Grok account to see included usage and the next reset.",
         url = "https://grok.com/dashboard/usage",
         linkLabel = "Open Grok usage",
         methods = listOf(
-            ConnectionOption(ConnectionMethod.DEVICE_CODE, "Approve access with your Grok account."),
+            ConnectionOption(ConnectionMethod.DEVICE_CODE, "View xAI billing periods. Link Billing V2 in Burn for automatic daily tokens."),
+            ConnectionOption(ConnectionMethod.GROK_DASHBOARD, "Experimental. Creates a 90-day user API key."),
         ),
     )
 
-    // Look up the existing personal session only when an export needs a second
-    // identifier. The CSV and its email never leave the device.
+    // Compare the existing personal session to the billing sign-in locally.
     fun verifiedEmail(credential: StoredCredential): String? {
+        if (credential.grokDashboardKey != null) return null
         val subject = credential.accountId ?: return null
-        if (credential.grokImportIds().isEmpty()) return null
+        if (credential.personalGrokIds().isEmpty()) return null
         return try {
             val response = get(
                 "https://auth.x.ai/oauth2/userinfo",
@@ -62,6 +64,7 @@ internal class GrokAdapter(
     }
 
     override suspend fun fetch(credential: StoredCredential): FetchResult = withContext(Dispatchers.IO) {
+        if (credential.grokDashboardKey != null) return@withContext dashboard.fetch(credential)
         try {
             val headers = buildMap {
                 put("Authorization", "Bearer ${credential.accessToken}")
@@ -146,7 +149,8 @@ internal class GrokDeviceAuth(private val clock: Clock) : DeviceAuth {
     }
 
     override suspend fun renew(credential: StoredCredential): DeviceAuthorization = authRequest {
-        val refreshToken = credential.refreshToken
+        // Dashboard keys expire without an xAI refresh grant.
+        val refreshToken = credential.refreshToken?.takeIf { credential.grokDashboardKey == null }
             ?: return@authRequest DeviceAuthorization.Rejected(Failure.EXPIRED)
         val response = post(
             "/oauth2/token",
@@ -175,6 +179,7 @@ internal class GrokDeviceAuth(private val clock: Clock) : DeviceAuth {
                 refreshToken = json.string("refresh_token") ?: previous?.refreshToken,
                 expiresAt = expiresAt,
                 accountId = accountId?.takeIf { it.all { char -> char in '!'..'~' } },
+                grokBillingSession = previous?.grokBillingSession?.takeIf { previous.accountId == accountId },
             )
         )
     }
@@ -248,7 +253,8 @@ private fun JSONObject.principalId() = string("principal_id") ?: string("princip
 
 // The device sign-in subject used for x-userid and a personal billing principal
 // can differ. Do not treat a team member's subject as the team's billing ID.
-internal fun StoredCredential.grokImportIds(): Set<String> {
+internal fun StoredCredential.personalGrokIds(): Set<String> {
+    if (grokDashboardKey != null) return emptySet()
     val claims = tokenClaims(accessToken)
     val type = claims?.principalType()
     if (type != null && type != "user") return emptySet()
