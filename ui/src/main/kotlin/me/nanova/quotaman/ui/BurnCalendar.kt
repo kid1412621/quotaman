@@ -38,8 +38,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.text.NumberFormat
-import java.util.Locale
 
 @Composable
 internal fun BurnScreen(
@@ -79,7 +77,6 @@ internal fun BurnScreen(
         BurnCalendar(
             provider, windows, state.demo, start, today, position,
             account = provider?.takeUnless { state.demo }?.let { state.accounts[it] },
-            billingHistory = provider?.let { state.reading(it)?.billingHistory }.orEmpty(),
             onGrokUsage = onGrokUsage,
             onGrokBilling = onGrokBilling,
             onSelect = { selectedDay = start.toEpochDay() + it },
@@ -147,7 +144,6 @@ private fun BurnCalendar(
     today: LocalDate,
     position: Int,
     account: Account?,
-    billingHistory: List<BillingPeriodUsage>,
     onGrokBilling: () -> Unit,
     onGrokUsage: () -> Unit,
     onSelect: (Int) -> Unit,
@@ -168,7 +164,6 @@ private fun BurnCalendar(
         }
         val dashboard = account?.connectionMethod == ConnectionMethod.GROK_DASHBOARD
         if (provider == Provider.GROK) {
-            if (!dashboard) BillingHistory(billingHistory)
             if (!demo && account != null) {
                 val linked = account.grokBillingLinked
                 val status = account.reading?.tokenReportStatus
@@ -214,11 +209,9 @@ private fun BurnCalendar(
         }
         val window = windows.selectedBurnSeries(metric)
         val date = start.plusDays(position.toLong())
-        val dailyLabel = if (date == today) "Today" else "Daily"
-        val grokTokens = provider == Provider.GROK && window.key == dailyTokensBurnKey
-        if (windows.size == 1 && !grokTokens) {
-            Text(if (window.key == dailyTokensBurnKey) "$dailyLabel · Tokens" else window.label,
-                style = MaterialTheme.typography.titleSmall)
+        val daily = window.key == dailyTokensBurnKey
+        if (windows.size == 1 && !daily) {
+            Text(window.label, style = MaterialTheme.typography.titleSmall)
         } else if (windows.size > 1) {
             val chips = windows.sortedByDescending { it.unit == "providers" }
             val row = rememberLazyListState()
@@ -233,7 +226,7 @@ private fun BurnCalendar(
             LazyRow(state = row, horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs)) {
                 items(chips.size, key = { chips[it].key }) { index ->
                     val item = chips[index]
-                    val label = if (item.key == dailyTokensBurnKey) dailyLabel else shortMetric(item.label)
+                    val label = shortMetric(item.label)
                     FilterChip(
                         selected = item.key == window.key,
                         onClick = {
@@ -242,7 +235,7 @@ private fun BurnCalendar(
                         },
                         label = {
                             Text(label, maxLines = 1, modifier = Modifier.clearAndSetSemantics {
-                                contentDescription = if (item.key == dailyTokensBurnKey) "$label, daily usage" else item.label
+                                contentDescription = item.label
                             })
                         },
                         colors = FilterChipDefaults.filterChipColors(
@@ -253,11 +246,8 @@ private fun BurnCalendar(
                 }
             }
         }
-        val daily = window.key == dailyTokensBurnKey
-        val quotaOnly = remember(windows, daily) { if (daily) windows.daysWithQuotaOnly() else emptyMap() }
         val source = when {
             demo || provider == null -> null
-            position in quotaOnly -> "Quota change in percentage points"
             provider == Provider.CODEX && window.unit == "tokens" -> if (date in window.reportedDates) "Codex daily report" else null
             provider == Provider.GROK && window.unit == "tokens" -> when {
                 date !in window.reportedDates -> null
@@ -268,7 +258,7 @@ private fun BurnCalendar(
             provider == Provider.COPILOT && window.values[position] == null -> null
             else -> "Local tracking"
         }
-        BurnChart(provider, window, start, today, position, onSelect, source, quotaOnly)
+        BurnChart(provider, window, start, today, position, onSelect, source)
         Text(when {
             !demo && provider == Provider.CODEX && daily && date == today && window.values[position] == null ->
                 codexReportNote(account, today)
@@ -288,9 +278,7 @@ private fun BurnCalendar(
                 "No personal token count for this date."
             provider == Provider.GROK && window.unit == "tokens" ->
                 "Grok Build and Cursor usage includes prompt, completion and cache tokens by local date."
-            dashboard -> "Daily quota changes are measured between refreshes."
-            provider == Provider.GROK ->
-                "Daily changes come from quota refreshes. Grok’s billing history can’t fill in missing days."
+            provider == Provider.GROK -> "Daily quota changes are measured between refreshes."
             provider == Provider.CODEX && window.unit == "tokens" ->
                 "Daily totals from Codex use its reporting dates. Recent days may arrive late."
             provider == Provider.CODEX && windows.none { it.unit == "tokens" } ->
@@ -298,47 +286,6 @@ private fun BurnCalendar(
             window.values.all { it == null } -> "History starts after two comparable refreshes. Earlier usage isn’t counted."
             else -> "Changes are counted on the day of refresh. Gaps and resets can hide usage."
         }, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun BillingHistory(periods: List<BillingPeriodUsage>) {
-    val formatter = DateTimeFormatter.ofPattern("MMM d, yyyy")
-    val usd = NumberFormat.getCurrencyInstance(Locale.US)
-    fun amount(cents: Long) = usd.format(cents.toBigDecimal().movePointLeft(2))
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    Text("Usage by billing period", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-    if (periods.isEmpty()) {
-        Text("No billing periods available in the last 91 days. Tap refresh to check Grok again.",
-            style = MaterialTheme.typography.bodyMedium)
-        return
-    }
-    for (period in if (expanded) periods else periods.take(3)) {
-        Column {
-            Text(
-                "${period.start.format(formatter)} – ${period.endExclusive.minusDays(1).format(formatter)}",
-                style = MaterialTheme.typography.labelLarge,
-            )
-            period.creditUsagePercent?.let { percent ->
-                val asOf = period.observedOn?.let { " as of ${it.format(DateTimeFormatter.ofPattern("MMM d"))}" }.orEmpty()
-                Text("${number(percent)}% used$asOf", style = MaterialTheme.typography.bodyMedium)
-                LinearProgressIndicator(progress = { (percent / 100).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = MdSpacing.xs))
-            }
-            val amounts = if (period.totalCents == 0L && (period.includedCents ?: 0) == 0L &&
-                (period.onDemandCents ?: 0) == 0L
-            ) listOf("Grok reported $0.00 total") else listOfNotNull(
-                period.includedCents?.let { "${amount(it)} included" },
-                period.onDemandCents?.let { "${amount(it)} on demand" },
-                period.totalCents?.let { "${amount(it)} total" },
-            )
-            if (amounts.isNotEmpty()) Text(amounts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-    if (periods.size > 3) {
-        TextButton(onClick = { expanded = !expanded }) {
-            Text(if (expanded) "Show less" else "Show all ${periods.size} periods")
-        }
     }
 }
 
@@ -358,7 +305,6 @@ private fun ColumnScope.BurnChart(
     position: Int,
     onSelect: (Int) -> Unit,
     source: String?,
-    quotaOnly: Map<Int, List<Pair<String, Double>>>,
 ) {
     val colors = MaterialTheme.colorScheme
     val feedback = LocalHapticFeedback.current
@@ -374,9 +320,6 @@ private fun ColumnScope.BurnChart(
         }
         "${number(value)} ${if (value == 1.0) unit.removeSuffix("s") else unit}"
     } ?: when {
-        position in quotaOnly -> quotaOnly.getValue(position).joinToString("  ·  ") { (label, change) ->
-            "${shortMetric(label)} ${if (change > 0) "+" else ""}${number(change)}"
-        }
         window.unit == "tokens" -> "No token report"
         window.unit == "%" -> "No comparison"
         else -> "No reading"
@@ -460,7 +403,6 @@ private fun ColumnScope.BurnChart(
                 val index = kotlin.math.ceil(value / peak * 4).toInt().coerceIn(0, palette.lastIndex)
                 drawRoundRect(palette[index], origin, box, corner)
             }
-            if (index in quotaOnly) drawCircle(colors.primary, step * .14f, origin + Offset(box.width / 2, box.height / 2))
         }
         drawRoundRect(colors.onSurface, Offset((x + .05f) * step, (y + .05f) * step),
             Size(step * .9f, step * .9f), corner, Stroke(2.dp.toPx()))
@@ -470,7 +412,7 @@ private fun ColumnScope.BurnChart(
         palette.forEach { Box(Modifier.size(14.dp).background(it, MaterialTheme.shapes.extraSmall)) }
         Text("Peak", style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.weight(1f))
-        Text(if (quotaOnly.isEmpty()) "Outline = no data" else "• Quota only", style = MaterialTheme.typography.labelSmall)
+        Text("Outline = no data", style = MaterialTheme.typography.labelSmall)
     }
     // Keep optional details below the grid so they don't move the cells during a drag.
     if (source != null) {

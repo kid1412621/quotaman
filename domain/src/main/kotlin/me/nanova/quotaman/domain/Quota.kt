@@ -71,7 +71,6 @@ data class Reading(
     val allowances: List<Allowance>,
     val fetchedAt: Instant,
     val subscriptionPlan: String? = null,
-    val billingHistory: List<BillingPeriodUsage> = emptyList(),
     val tokenReportStatus: TokenReportStatus? = null,
 ) {
     fun previews(selectedIds: Set<String>?): List<Allowance> {

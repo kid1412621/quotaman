@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Quotaman 0.2.22 (37) adds Grok Build daily token sync. Dashboard tries to sync automatically. For device code, open Burn → Grok Build → Link Billing V2. Switching sign-in methods clears Grok history and any billing link. This build also improves refresh error handling and keeps workspace histories separate. ($GITHUB_SHA)" \
+            --release-notes "Quotaman 0.2.23 (38) simplifies Codex in Burn and the daily widget. When token history is available, both show a single daily token chart. Grok Build no longer shows past billing periods. Current quota, reset times and Billing V2 daily tokens remain available. ($GITHUB_SHA)" \
             --non-interactive

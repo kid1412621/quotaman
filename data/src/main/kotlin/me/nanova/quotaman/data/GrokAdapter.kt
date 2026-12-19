@@ -6,7 +6,6 @@ import java.net.URLEncoder
 import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
-import java.time.YearMonth
 import java.time.format.DateTimeParseException
 import java.util.Base64
 import kotlin.math.abs
@@ -15,7 +14,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
-import me.nanova.quotaman.domain.BillingPeriodUsage
 import me.nanova.quotaman.domain.BrowserApproval
 import me.nanova.quotaman.domain.BrowserConnectResult.Failure
 import me.nanova.quotaman.domain.ConnectionMethod
@@ -37,7 +35,7 @@ internal class GrokAdapter(
         url = "https://grok.com/dashboard/usage",
         linkLabel = "Open Grok usage",
         methods = listOf(
-            ConnectionOption(ConnectionMethod.DEVICE_CODE, "View xAI billing periods. Link Billing V2 in Burn for automatic daily tokens."),
+            ConnectionOption(ConnectionMethod.DEVICE_CODE, "View current quota and reset time. Link Billing V2 in Burn for daily tokens."),
             ConnectionOption(ConnectionMethod.GROK_DASHBOARD, "Experimental. Creates a 90-day user API key."),
         ),
     )
@@ -76,14 +74,9 @@ internal class GrokAdapter(
                 200, 404 -> {
                     val now = clock.instant()
                     val credits = if (response.status == 200) readGrokUsage(response.json, now) else null
-                    // Some accounts expose earlier billing cycles only in the original format.
-                    // An optional history lookup must never turn a good quota refresh into a failure.
-                    val fallback = if (credits?.billingHistory.orEmpty().none { it.observedOn == null }) {
-                        optionalJson("billing", headers)?.let { readGrokUsage(it, now) }
-                    } else null
-                    val reading = credits?.copy(billingHistory = credits.billingHistory + fallback?.billingHistory
-                        .orEmpty().filter { it.observedOn == null })
-                        ?: fallback ?: return@withContext FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
+                    // Only try the legacy format if credits did not provide a current allowance.
+                    val reading = credits ?: optionalJson("billing", headers)?.let { readGrokUsage(it, now) }
+                        ?: return@withContext FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
                     val settings = optionalJson("settings", headers)
                     val plan = settings?.string("subscription_tier_display") ?: settings?.string("subscription_tier")
                         ?: reading.subscriptionPlan
@@ -266,31 +259,8 @@ internal fun StoredCredential.personalGrokIds(): Set<String> {
 }
 
 internal fun readGrokUsage(body: JSONObject, fetchedAt: Instant): Reading? {
-    val config = body.optJSONObject("config") ?: return null
-    val history = config.optJSONArray("history")
-    val today = fetchedAt.atZone(java.time.ZoneOffset.UTC).toLocalDate()
-    val periods = buildList {
-        if (history != null) for (index in 0 until history.length()) {
-            val row = history.optJSONObject(index)?.billingPeriod() ?: continue
-            if (row.endExclusive > today.minusDays(90) && row.start <= today) add(row)
-        }
-        // Some subscriptions expose only zero-dollar legacy months for past usage.
-        // Keep the latest measured credit percentage for each actual reset window.
-        val current = config.optJSONObject("currentPeriod")
-        val start = parseTimestamp(current?.string("start"))
-        val end = parseTimestamp(current?.string("end"))
-        val percent = config.optDouble("creditUsagePercent")
-        if (start != null && end != null && end.toLocalDate() > start.toLocalDate() &&
-            fetchedAt >= start.toInstant() && fetchedAt < end.toInstant() &&
-            percent.isFinite() && percent >= 0
-        ) {
-            add(BillingPeriodUsage(start.toLocalDate(), end.toLocalDate(),
-                creditUsagePercent = percent, observedOn = fetchedAt.atOffset(start.offset).toLocalDate()))
-        }
-    }
-    val quota = config.grokAllowance()
-    if (quota == null && periods.isEmpty()) return null
-    return Reading(listOfNotNull(quota), fetchedAt, body.string("subscription_tier"), periods)
+    val quota = body.optJSONObject("config")?.grokAllowance() ?: return null
+    return Reading(listOf(quota), fetchedAt, body.string("subscription_tier"))
 }
 
 private fun JSONObject.grokAllowance(): Allowance? {
@@ -310,30 +280,6 @@ private fun JSONObject.grokAllowance(): Allowance? {
     return Allowance("build", label, "%", remainingPercent = (100.0 - usedPercent).coerceAtLeast(0.0), resetsAt = reset)
 }
 
-private fun JSONObject.billingPeriod(): BillingPeriodUsage? {
-    val period = optJSONObject("period")
-    val from = parseTimestamp(period?.string("start"))
-    val until = parseTimestamp(period?.string("end"))
-    val (start, end) = if (from != null && until != null) {
-        // Keep the provider's calendar dates even when the device is in a different zone.
-        if (until <= from) return null
-        from.toLocalDate() to until.toLocalDate()
-    } else {
-        val cycle = optJSONObject("billingCycle") ?: return null
-        val year = cycle.optInt("year").takeIf { it in 1..9999 } ?: return null
-        val month = cycle.optInt("month").takeIf { it in 1..12 } ?: return null
-        val first = YearMonth.of(year, month).atDay(1)
-        first to first.plusMonths(1)
-    }
-    if (end <= start) return null
-    val included = cents("includedUsed")
-    val onDemand = cents("onDemandUsed")
-    val total = cents("totalUsed")
-    val percent = optDouble("creditUsagePercent").takeIf { it.isFinite() && it >= 0 }
-    if (included == null && onDemand == null && total == null && percent == null) return null
-    return BillingPeriodUsage(start, end, included, onDemand, total, percent)
-}
-
 private fun JSONObject.cents(key: String): Long? {
     val amount = optJSONObject(key) ?: return null
     // Protobuf JSON omits a zero-valued field from a present amount object.
@@ -341,10 +287,8 @@ private fun JSONObject.cents(key: String): Long? {
     return amount.optString("val").toLongOrNull()?.takeUnless { it == Long.MIN_VALUE }?.let(::abs)
 }
 
-private fun parseReset(value: String?): Instant? = parseTimestamp(value)?.toInstant()
-
-private fun parseTimestamp(value: String?): OffsetDateTime? = try {
-    value?.let { OffsetDateTime.parse(it) }
+private fun parseReset(value: String?): Instant? = try {
+    value?.let { OffsetDateTime.parse(it).toInstant() }
 } catch (_: DateTimeParseException) {
     null
 }

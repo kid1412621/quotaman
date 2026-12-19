@@ -1,13 +1,11 @@
 package me.nanova.quotaman.data
 
 import me.nanova.quotaman.domain.Allowance
-import me.nanova.quotaman.domain.BillingPeriodUsage
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.Reading
 import me.nanova.quotaman.domain.UsageKind
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneId
 
 internal fun demoReadings(now: Instant): Map<Provider, Reading> {
     fun limit(id: String, label: String, percent: Double, resetInHours: Long) = Allowance(
@@ -57,10 +55,6 @@ internal fun demoReadings(now: Instant): Map<Provider, Reading> {
         ),
         Provider.GROK to Reading(
             listOf(limit("build", "Coding allowance", 0.0, 8)), now.minus(Duration.ofHours(3)),
-            billingHistory = listOf(120L, 0L, 50L, 220L).mapIndexed { index, cents ->
-                val end = now.atZone(ZoneId.systemDefault()).toLocalDate().minusWeeks(index.toLong())
-                BillingPeriodUsage(end.minusWeeks(1), end, onDemandCents = cents)
-            },
         ),
     )
 }

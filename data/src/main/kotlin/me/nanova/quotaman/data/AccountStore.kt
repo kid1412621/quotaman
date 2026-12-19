@@ -6,7 +6,6 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
-import me.nanova.quotaman.domain.BillingPeriodUsage
 import me.nanova.quotaman.domain.Allowance
 import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.DailyReport
@@ -168,18 +167,6 @@ internal fun encodeReading(reading: Reading) = JSONObject()
     .put("fetched", reading.fetchedAt.toEpochMilli())
     .put("subscription_plan", reading.subscriptionPlan)
     .put("token_report_status", reading.tokenReportStatus?.name)
-    .put("billing_history", JSONArray().apply {
-        for (period in reading.billingHistory) {
-            put(JSONObject()
-                .put("start", period.start.toString())
-                .put("end", period.endExclusive.toString())
-                .put("included_cents", period.includedCents)
-                .put("on_demand_cents", period.onDemandCents)
-                .put("total_cents", period.totalCents)
-                .put("observed_on", period.observedOn?.toString())
-                .put("credit_usage_percent", period.creditUsagePercent))
-        }
-    })
     .put("allowances", JSONArray().apply {
         reading.allowances.forEach { allowance ->
             put(JSONObject()
@@ -218,27 +205,8 @@ internal fun decodeReading(data: JSONObject): Reading {
         allowances,
         Instant.ofEpochMilli(data.getLong("fetched")),
         (data.opt("subscription_plan") as? String)?.takeIf(String::isNotBlank),
-        billingHistory = decodeBillingHistory(data.optJSONArray("billing_history")),
         tokenReportStatus = TokenReportStatus.entries.firstOrNull { it.name == data.optString("token_report_status") },
     )
-}
-
-private fun decodeBillingHistory(rows: JSONArray?): List<BillingPeriodUsage> = buildList {
-    if (rows == null) return@buildList
-    for (index in 0 until rows.length()) {
-        val row = rows.optJSONObject(index) ?: continue
-        val start = runCatching { LocalDate.parse(row.optString("start")) }.getOrNull() ?: continue
-        val end = runCatching { LocalDate.parse(row.optString("end")) }.getOrNull() ?: continue
-        if (end <= start) continue
-        add(BillingPeriodUsage(
-            start, end,
-            row.optLong("included_cents", -1).takeIf { it >= 0 },
-            row.optLong("on_demand_cents", -1).takeIf { it >= 0 },
-            row.optLong("total_cents", -1).takeIf { it >= 0 },
-            row.optDouble("credit_usage_percent").takeIf { it.isFinite() && it >= 0 },
-            (row.opt("observed_on") as? String)?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
-        ))
-    }
 }
 
 internal fun encodeBurn(history: BurnHistory) = JSONObject().apply {

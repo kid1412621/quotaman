@@ -19,32 +19,28 @@ class CodexHistoryTest {
         "reset_at":${midnight.plusSeconds(resetHour * 3600).epochSecond}}}}
     """), midnight.plusSeconds(hour * 3600))
 
-    @Test fun fiveHourBurnIsAvailableWhileTodaysTokenReportIsMissing() {
+    @Test fun dailyCalendarKeepsMissingDatesBlankWhileOverallCountsQuotaActivity() {
         val tokens = readCodexDailyTokens(JSONObject("""
             {"stats":{"daily_usage_buckets":[{"start_date":"2026-12-12","tokens":123}]}}
         """))
         val account = Account(AccountStatus.CONNECTED, quota(8, 12, 7))
             .refreshed(quota(9, 12, 20), zone, tokens)
         val state = MonitorState(false, emptyMap(), mapOf(Provider.CODEX to account), emptySet(), emptyMap())
-        val charts = state.providerBurn(Provider.CODEX, today.minusDays(1), today)
-        assertEquals("codex/primary:%", charts.selectedBurnSeries(null).key)
-        assertEquals(13.0, charts.selectedBurnSeries(null).values.last()!!, 1e-6)
-        val quotaOnly = charts.daysWithQuotaOnly()
-        assertEquals(setOf(1), quotaOnly.keys)
-        assertEquals("5-hour window", quotaOnly.getValue(1).single().first)
-        assertEquals(13.0, quotaOnly.getValue(1).single().second, 1e-6)
-        assertEquals(listOf(123.0, null), charts.selectedBurnSeries(dailyTokensBurnKey).values)
+        val charts = state.calendarSeries(Provider.CODEX, today.minusDays(1), today)
+        assertEquals(dailyTokensBurnKey, charts.single().key)
+        assertEquals(listOf(123.0, null), charts.selectedBurnSeries("codex/primary:%").values)
+        val fallback = state.calendarSeries(Provider.CODEX, today, today)
+        assertEquals("codex/primary:%", fallback.single().key)
+        assertEquals(13.0, fallback.single().values.single()!!, 1e-6)
         val overall = state.combinedBurn(state.monitoredProviders, today.minusDays(1), today)
         assertEquals("activity", overall.selectedBurnSeries(null).key)
         assertEquals(1.0, overall.selectedBurnSeries(null).values.last()!!, 0.0)
         assertNull(overall.selectedBurnSeries("tokens").values.last())
 
         val updated = account.refreshed(quota(10, 12, 23), zone, mapOf(today to 0L))
-        val later = state.copy(accounts = mapOf(Provider.CODEX to updated)).providerBurn(Provider.CODEX, today, today)
-        assertEquals(dailyTokensBurnKey, later.selectedBurnSeries(null).key)
-        assertTrue(later.daysWithQuotaOnly().isEmpty())
-        assertEquals(0.0, later.selectedBurnSeries(null).values.single()!!, 0.0)
-        assertEquals(16.0, later.selectedBurnSeries("codex/primary:%").values.single()!!, 1e-6)
+        val later = state.copy(accounts = mapOf(Provider.CODEX to updated)).calendarSeries(Provider.CODEX, today, today)
+        assertEquals(dailyTokensBurnKey, later.single().key)
+        assertEquals(0.0, later.single().values.single()!!, 0.0)
     }
 
     @Test fun distinguishesAReportMissingTodayFromAFailedRefreshAndAcceptsLaterTotalsOnce() {

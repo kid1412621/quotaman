@@ -33,10 +33,7 @@ class GrokLiveTest : Instrumentation() {
             check(!state.demo && account.status == AccountStatus.CONNECTED)
             val reading = requireNotNull(state.reading(provider))
             check(previous == null || reading.fetchedAt > previous)
-            report.putInt("savedPeriods", reading.billingHistory.size)
-            report.putInt("observedPeriods", reading.billingHistory.count { it.observedOn != null })
-            report.putInt("pastReports", reading.billingHistory.count { it.observedOn == null })
-            check(reading.billingHistory.distinctBy { it.start to it.endExclusive }.size == reading.billingHistory.size)
+            check(reading.allowances.isNotEmpty())
             val today = LocalDate.now()
             val charts = state.providerBurn(provider, today.minusDays(90), today)
             for (chart in charts) {
@@ -44,7 +41,7 @@ class GrokLiveTest : Instrumentation() {
             }
             report.putBoolean("dashboard", repository.access.getValue(provider).url == "https://grok.com/dashboard/usage")
             check(report.getBoolean("dashboard"))
-            check(charts.any { it.values.any { value -> value != null } } || reading.billingHistory.isNotEmpty())
+            check(charts.any { it.unit == "%" })
             finish(Activity.RESULT_OK, report)
         } catch (failure: Exception) {
             report.putString("failure", failure.javaClass.simpleName)

@@ -25,30 +25,6 @@ enum class CopilotMetric(val id: String, val dailyLabel: String, val monthlyLabe
     }, kind = kind)
 }
 
-// Provider-reported periods are distinct from daily changes measured by refreshes.
-data class BillingPeriodUsage(
-    val start: LocalDate,
-    val endExclusive: LocalDate,
-    val includedCents: Long? = null,
-    val onDemandCents: Long? = null,
-    val totalCents: Long? = null,
-    val creditUsagePercent: Double? = null,
-    // Set only for a quota snapshot. A completed period reported by Grok has no observation date.
-    val observedOn: LocalDate? = null,
-)
-
-private fun BillingPeriodUsage.withOlderFields(older: BillingPeriodUsage): BillingPeriodUsage {
-    val useOlderPercent = creditUsagePercent == null ||
-        (observedOn != null && older.observedOn == null && older.creditUsagePercent != null)
-    return copy(
-        includedCents = includedCents ?: older.includedCents,
-        onDemandCents = onDemandCents ?: older.onDemandCents,
-        totalCents = totalCents ?: older.totalCents,
-        creditUsagePercent = if (useOlderPercent) older.creditUsagePercent else creditUsagePercent,
-        observedOn = if (useOlderPercent) older.observedOn else observedOn,
-    )
-}
-
 val Allowance.burnKey: String get() = "$id:$unit"
 
 val Reading.burnWindows: List<Allowance>
@@ -111,17 +87,7 @@ fun Account.refreshed(next: Reading, zone: ZoneId, dailyTokens: Map<LocalDate, L
         }
         if (totals.isNotEmpty()) recent[day] = totals
     }
-    val periods = (next.billingHistory + previous?.billingHistory.orEmpty())
-        .filter { it.endExclusive > day.minusDays(90) && it.start <= day }
-        .groupBy { it.start to it.endExclusive }
-        .values.map { it.reduce(BillingPeriodUsage::withOlderFields) }
-        .sortedByDescending { it.start }
-    if (next.allowances.isEmpty() && next.billingHistory.isNotEmpty() && previous != null) {
-        // History alone cannot refresh the timestamp on a cached quota.
-        return copy(status = AccountStatus.METRICS_UNAVAILABLE,
-            reading = previous.copy(billingHistory = periods), burn = recent)
-    }
-    return copy(status = AccountStatus.CONNECTED, reading = next.copy(billingHistory = periods),
+    return copy(status = AccountStatus.CONNECTED, reading = next,
         burn = recent.withDailyTokens(dailyTokens, day))
 }
 
@@ -160,20 +126,6 @@ fun List<BurnSeries>.selectedBurnSeries(key: String?): BurnSeries =
         ?: firstOrNull { it.values.lastOrNull() != null }
         ?: first()
 
-// Quota changes describe activity on the selected day even when the separate
-// token report is absent. Never mix these units into the token history.
-fun List<BurnSeries>.daysWithQuotaOnly(): Map<Int, List<Pair<String, Double>>> {
-    val tokens = firstOrNull { it.key == dailyTokensBurnKey } ?: return emptyMap()
-    val limits = filter { it.unit == "%" }
-    return buildMap {
-        tokens.values.forEachIndexed { index, value ->
-            if (value != null) return@forEachIndexed
-            val changes = limits.mapNotNull { series -> series.values[index]?.let { series.label to it } }
-            if (changes.isNotEmpty()) put(index, changes)
-        }
-    }
-}
-
 fun MonitorState.burnWindows(provider: Provider): List<Allowance> {
     val windows = reading(provider)?.burnWindows.orEmpty()
     val account = accounts[provider].takeUnless { demo }
@@ -211,11 +163,11 @@ fun MonitorState.providerBurn(provider: Provider, start: LocalDate, today: Local
     }
 }
 
-// Keep quota observations for Overall activity, even when the Grok calendar
+// Keep quota observations for Overall activity, even when a calendar
 // has a daily token series and no longer needs separate quota controls.
 fun MonitorState.calendarSeries(provider: Provider, start: LocalDate, today: LocalDate): List<BurnSeries> {
     val series = providerBurn(provider, start, today)
-    if (provider != Provider.GROK) return series
+    if (provider != Provider.GROK && provider != Provider.CODEX) return series
     val tokens = series.firstOrNull { it.key == dailyTokensBurnKey } ?: return series
     if (tokens.values.any { it != null }) return listOf(tokens)
     return series.filterNot { it.key == dailyTokensBurnKey }.ifEmpty { listOf(tokens) }
