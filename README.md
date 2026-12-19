@@ -30,6 +30,8 @@ Quotaman keeps up to 91 days on this device. The selected day shows the source o
 
 Codex refresh also requests the [profile's daily token totals](https://github.com/openai/codex/blob/main/codex-rs/backend-client/src/types.rs). These use provider dates and may arrive late. A refresh updates the dates returned and preserves other cached dates. If the profile is unavailable, quota tracking continues. The **Quota** tab still shows the five-hour and weekly limits.
 
+Select a day in **Burn → OpenAI Codex** to see **Model activity**. Each bar shows the model’s share of that day’s reported allowance use, combining speeds. Turn counts come from a separate report. Either measure can be missing. **Latest model activity** jumps to the most recent day with data. Quotaman keeps up to 91 days and never uses these percentages to estimate tokens.
+
 ### Grok Build
 
 **Grok dashboard** is an experimental alternative to **Device code**. Choose **Providers → Grok Build → Connect → Grok dashboard**. For an existing connection, use **Manage connection → Switch connection method**. Switching methods clears local Grok history and any separate billing link once the new connection returns quota. Device code then needs a new billing link for daily tokens. Dashboard tries to sync automatically. Reauthenticating with the same method keeps the link and history when the account matches.

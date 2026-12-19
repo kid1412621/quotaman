@@ -3,6 +3,7 @@ package me.nanova.quotaman.data
 import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
+import me.nanova.quotaman.domain.CodexModelHistory
 import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.ConnectionOption
 import me.nanova.quotaman.domain.CredentialPrompt
@@ -78,6 +79,7 @@ internal sealed interface FetchResult {
         val reading: Reading,
         val credential: StoredCredential? = null,
         val dailyTokens: Map<LocalDate, Long> = emptyMap(),
+        val codexModels: CodexModelHistory = CodexModelHistory(),
     ) : FetchResult
     data class Failed(val status: AccountStatus, val credential: StoredCredential? = null) : FetchResult
 }

@@ -12,6 +12,7 @@ import java.time.LocalDate
 import java.util.Base64
 import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
+import me.nanova.quotaman.domain.CodexModelHistory
 import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.Reading
@@ -25,6 +26,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ErrorHandlingTest {
+    @Test fun codexModelReportsSurviveReloadAndOlderAccountsStartEmpty() {
+        val store = AccountStore(MemoryPreferences())
+        val day = LocalDate.parse("2026-12-18")
+        val history = CodexModelHistory(mapOf(day to mapOf("sol" to 1.23)), mapOf(day to mapOf("astra" to 13.0)))
+        val account = Account(AccountStatus.CONNECTED, connectionMethod = ConnectionMethod.DEVICE_CODE, codexModels = history)
+        assertTrue(store.writeAccount(Provider.CODEX, account))
+        assertEquals(account, store.readAccount(Provider.CODEX))
+        val legacy = store.decodeAccount(Provider.CODEX, """{"status":"CONNECTED"}""", true)
+        assertEquals(CodexModelHistory(), legacy.codexModels)
+    }
+
     private val clock = Clock.fixed(Instant.parse("2026-12-17T00:00:00Z"), ZoneOffset.UTC)
 
     @Test fun missingRefreshTokenExpiresWithoutANetworkCall() = runBlocking {

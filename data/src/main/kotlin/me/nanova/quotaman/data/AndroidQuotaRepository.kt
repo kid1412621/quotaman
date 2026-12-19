@@ -379,7 +379,10 @@ class AndroidQuotaRepository(
 
     private fun Account.applyReading(provider: Provider, result: FetchResult.Success): Account {
         val zone = if (provider == Provider.COPILOT) ZoneOffset.UTC else ZoneId.systemDefault()
-        return refreshed(result.reading, zone, result.dailyTokens)
+        val account = refreshed(result.reading, zone, result.dailyTokens)
+        if (provider != Provider.CODEX) return account
+        val today = result.reading.fetchedAt.atZone(zone).toLocalDate()
+        return account.copy(codexModels = codexModels.updated(result.codexModels, today))
     }
 
     private fun liveGrok(): Account? = state.value.takeUnless { it.demo }?.accounts?.get(Provider.GROK)

@@ -1,9 +1,12 @@
 package me.nanova.quotaman.data
 
 import java.time.Instant
+import java.time.Clock
+import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Base64
+import kotlinx.coroutines.runBlocking
 import me.nanova.quotaman.domain.*
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -13,6 +16,77 @@ class CodexHistoryTest {
     private val zone = ZoneOffset.ofHours(8)
     private val today = LocalDate.parse("2026-12-13")
     private val midnight = today.atStartOfDay().toInstant(zone)
+
+    @Test fun modelSharesCombineSpeedsAndUseOnlyThatDaysReportedWeights() {
+        val usage = readCodexModels(Response(200, """
+            {"group_by":"day","units":"percent","data":[
+                {"date":"2026-12-12","models":[{"model":"other","credits":88}]},
+                {"date":"2026-12-13","models":[
+                    {"model":"astra","speed":"standard","credits":12},
+                    {"model":"astra","speed":"fast","credits":3},
+                    {"model":"image","credits":5},{"model":"unused","credits":0},
+                    {"model":"invalid","credits":-1},{"model":null,"credits":8}
+                ]}
+            ]}
+        """), percentages = true)
+        val turns = readCodexModels(Response(200, """
+            {"group_by":"day","data":[{"date":"2026-12-13","models":[
+                {"model":"astra","turns":13,"credits":0},{"model":"astra","text_total_tokens":900},
+                {"model":"sol","turns":1},{"model":"invalid","turns":0.5}
+            ]}]}
+        """), percentages = false)
+        val history = CodexModelHistory(usage, turns)
+        assertEquals(listOf(
+            CodexModelUsage("astra", 0.75, 13),
+            CodexModelUsage("image", 0.25, null),
+            CodexModelUsage("sol", null, 1),
+        ), history.rows(today))
+        val account = Account(AccountStatus.CONNECTED, codexModels = history)
+            .refreshed(quota(8, 12, 7), zone, mapOf(today to 456L))
+        val state = MonitorState(false, emptyMap(), mapOf(Provider.CODEX to account), emptySet(), emptyMap())
+        assertEquals(listOf(ModelBurn(Provider.CODEX, "All models", 456.0)),
+            state.modelBurn(listOf(Provider.CODEX), today))
+        assertTrue(state.modelBurn(listOf(Provider.CODEX), today.minusDays(1)).isEmpty())
+    }
+
+    @Test fun failedOrEmptyReportsPreserveCachedMetricsIndependently() {
+        val weights = mapOf("a" to 42.0)
+        val history = CodexModelHistory(mapOf(today to weights, today.minusDays(91) to weights),
+            mapOf(today to mapOf("a" to 2.0)))
+        for (response in listOf(null, Response(403, ""), Response(200, "bad json"),
+            Response(200, """{"group_by":"day","units":"credits","data":[{"date":"2026-12-13","models":[{"model":"a","credits":4}]}]}"""),
+            Response(200, """{"group_by":"day","units":"percent","data":[{"date":"2026-12-13","models":[{"model":"a","credits":0}]}]}"""),
+        )) {
+            val update = CodexModelHistory(readCodexModels(response, true), mapOf(today to mapOf("a" to 4.0)))
+            val refreshed = history.updated(update, today).updated(update, today)
+            assertEquals(mapOf(today to weights), refreshed.usage)
+            assertEquals(listOf(CodexModelUsage("a", 1.0, 4)), refreshed.rows(today))
+        }
+    }
+
+    @Test fun quotaProfileAndTurnsSurviveAnUnavailableBreakdown() = runBlocking {
+        val clock = Clock.fixed(Instant.parse("2026-12-13T10:00:00Z"), ZoneOffset.UTC)
+        val adapter = CodexAdapter(clock) { url, _, _, credential, _, _, revalidate ->
+            assertEquals("access", credential?.accessToken)
+            when {
+                url.endsWith("/wham/usage") -> Response(200, """{"rate_limit":{"primary_window":{"used_percent":25}}}""")
+                url.endsWith("/profiles/me") -> Response(200, """{"stats":{"daily_usage_buckets":[{"start_date":"2026-12-13","tokens":123}]}}""")
+                url.contains("daily-token-usage-breakdown") -> {
+                    assertTrue(revalidate && url.contains("end_date=2026-12-13") && url.contains("units=percent"))
+                    throw IOException()
+                }
+                url.contains("daily-workspace-usage-counts") -> {
+                    assertTrue(revalidate && url.contains("end_date=2026-12-14") && url.contains("workspace_user=true"))
+                    Response(200, """{"group_by":"day","data":[{"date":"2026-12-13","models":[{"model":"a","turns":3}]}]}""")
+                }
+                else -> error(url)
+            }
+        }
+        val result = adapter.fetch(StoredCredential("access")) as FetchResult.Success
+        assertEquals(75.0, result.reading.allowances.single().remainingPercent!!, 0.0)
+        assertEquals(mapOf(today to 123L), result.dailyTokens)
+        assertEquals(listOf(CodexModelUsage("a", null, 3)), result.codexModels.rows(today))
+    }
 
     private fun quota(hour: Long, resetHour: Long, used: Int) = readCodexUsage(JSONObject("""
         {"rate_limit":{"primary_window":{"used_percent":$used,"limit_window_seconds":18000,

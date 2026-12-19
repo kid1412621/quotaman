@@ -9,6 +9,35 @@ import java.time.ZoneId
 typealias BurnHistory = Map<LocalDate, Map<String, Double>>
 typealias ModelTokenHistory = Map<LocalDate, Map<String, Double>>
 
+data class CodexModelUsage(val model: String, val share: Double?, val turns: Long?)
+
+// The reports have independent coverage. Neither metric is a token count.
+data class CodexModelHistory(
+    val usage: BurnHistory = emptyMap(),
+    val turns: BurnHistory = emptyMap(),
+) {
+    fun updated(report: CodexModelHistory, today: LocalDate): CodexModelHistory {
+        val range = today.minusDays(90)..today
+        return CodexModelHistory(
+            (usage + report.usage).filterKeys { it in range },
+            (turns + report.turns).filterKeys { it in range },
+        )
+    }
+
+    fun rows(date: LocalDate): List<CodexModelUsage> {
+        val weights = usage[date].orEmpty()
+        val counts = turns[date].orEmpty()
+        // The server scales percentages over the requested period. Compare models within one day.
+        val total = weights.values.sum().takeIf { it.isFinite() && it > 0 }
+        return (weights.keys + counts.keys).mapNotNull { model ->
+            val share = total?.let { weights[model]?.div(it) }
+            val count = counts[model]?.toLong()
+            if ((share ?: 0.0) == 0.0 && (count ?: 0) == 0L) return@mapNotNull null
+            CodexModelUsage(model, share, count)
+        }.sortedWith(compareByDescending<CodexModelUsage> { it.share }.thenByDescending { it.turns }.thenBy { it.model })
+    }
+}
+
 // An empty report records a successful lookup without claiming zero usage.
 data class DailyReport(val checkedAt: Instant, val values: Map<String, Double>)
 

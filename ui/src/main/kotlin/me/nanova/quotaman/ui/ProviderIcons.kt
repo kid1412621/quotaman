@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.nanova.quotaman.domain.Provider
 
@@ -75,4 +76,14 @@ internal fun ProviderMark(provider: Provider) {
             Icon(painterResource(provider.iconRes), contentDescription = null, modifier = Modifier.size(22.dp))
         }
     }
+}
+
+@Composable
+internal fun ProviderGlyph(provider: Provider, size: Dp = 20.dp) {
+    Icon(
+        painterResource(provider.iconRes),
+        contentDescription = provider.label,
+        modifier = Modifier.size(size),
+        tint = colorResource(provider.accentRes),
+    )
 }

@@ -1054,10 +1054,26 @@ private fun Chevron(modifier: Modifier = Modifier) {
 @Composable
 internal fun SettingsCard(
     containerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    content: @Composable ColumnScope.() -> Unit,
+    header: (@Composable () -> Unit)? = null,
+    showContent: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit = {},
 ) {
     Surface(color = containerColor, shape = MaterialTheme.shapes.extraLarge) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        Column(Modifier.fillMaxWidth()) {
+            header?.invoke()
+            if (header == null || showContent) {
+                Column(
+                    Modifier.fillMaxWidth().padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (header == null) 16.dp else 4.dp,
+                        bottom = 16.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    content = content,
+                )
+            }
+        }
     }
 }
 

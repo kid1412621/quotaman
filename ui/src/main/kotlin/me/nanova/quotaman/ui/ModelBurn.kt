@@ -1,7 +1,6 @@
 package me.nanova.quotaman.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,25 +9,77 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import me.nanova.quotaman.domain.CodexModelHistory
 import me.nanova.quotaman.domain.ModelBurn
 import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.modelBurn
+import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+
+@Composable
+internal fun CodexModelBreakdown(
+    history: CodexModelHistory,
+    date: LocalDate,
+    start: LocalDate,
+    today: LocalDate,
+    onSelect: (LocalDate) -> Unit,
+) {
+    val rows = history.rows(date)
+    val formatter = DateTimeFormatter.ofPattern("MMM d")
+    val colors = MaterialTheme.colorScheme
+    HorizontalDivider()
+    Text("Model activity · ${date.format(formatter)}", style = MaterialTheme.typography.titleSmall)
+    if (rows.isEmpty()) {
+        val latest = (history.usage.keys + history.turns.keys).filter { it in start..today }.maxOrNull()
+        Text("No model activity reported for this day.", style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant)
+        if (latest != null && latest != date) {
+            TextButton(onClick = { onSelect(latest) }) {
+                Text("Latest model activity · ${latest.format(formatter)}")
+            }
+        }
+        return
+    }
+    val percent = NumberFormat.getPercentInstance().apply { maximumFractionDigits = 2 }
+    val accent = colorResource(Provider.CODEX.accentRes)
+    rows.forEach { row ->
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(row.model, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                val share = row.share
+                val label = when {
+                    share == null -> null
+                    share > 0 && share < 0.0001 -> "<${percent.format(0.0001)}"
+                    else -> percent.format(share)
+                }
+                val turns = row.turns?.let { if (it == 1L) "1 turn" else "$it turns" }
+                Text(listOfNotNull(label, turns).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
+            }
+            row.share?.let { share ->
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50))
+                    .background(colors.surfaceContainerHighest)) {
+                    Box(Modifier.fillMaxWidth(share.toFloat()).height(6.dp).background(accent, RoundedCornerShape(50)))
+                }
+            }
+        }
+    }
+    Text("Percentages show each model’s share of reported allowance use for this day. Tokens are reported only for all models combined.",
+        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+}
 
 @Composable
 internal fun ModelBurnSection(
@@ -41,19 +92,10 @@ internal fun ModelBurnSection(
 ) {
     val rows = state.modelBurn(providers, start, today)
     val range = "${start.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))} – ${today.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))}"
-    SettingsCard {
-        Row(
-            Modifier.fillMaxWidth().clickable(onClick = onToggle).semantics {
-                heading()
-                stateDescription = if (expanded) "Expanded" else "Collapsed"
-            },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("By model", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            QuotaIcon("Expand", Modifier.rotate(if (expanded) 180f else 0f))
-        }
-        if (!expanded) return@SettingsCard
+    SettingsCard(
+        header = { SectionToggle("By model", expanded, onToggle = onToggle) },
+        showContent = expanded,
+    ) {
         Text(
             range,
             style = MaterialTheme.typography.labelLarge,
@@ -85,7 +127,12 @@ internal fun ModelBurnBars(rows: List<ModelBurn>) {
         rows.forEach { row ->
             val accent = colorResource(row.provider.accentRes)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ProviderGlyph(row.provider)
                     Column(Modifier.weight(1f)) {
                         Text(row.model, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                         Text(row.provider.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -7,6 +7,7 @@ import android.util.Base64
 import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
+import me.nanova.quotaman.domain.CodexModelHistory
 import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.DailyReport
 import me.nanova.quotaman.domain.Provider
@@ -97,7 +98,11 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             grokBillingDates = data.optJSONArray("grok_v2_dates")?.let { dates ->
                 (0 until dates.length()).map { LocalDate.ofEpochDay(dates.getLong(it)) }.toSet()
             }.orEmpty(),
-            modelTokens = decodeBurn(data.optJSONObject("model_tokens")))
+            modelTokens = decodeBurn(data.optJSONObject("model_tokens")),
+            codexModels = CodexModelHistory(
+                usage = decodeBurn(data.optJSONObject("codex_model_usage")),
+                turns = decodeBurn(data.optJSONObject("codex_model_turns")),
+            ))
     } catch (_: Exception) {
         Account(if (hasCredential) AccountStatus.METRICS_UNAVAILABLE else AccountStatus.SIGN_IN_EXPIRED)
     }
@@ -126,6 +131,8 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             .put("grok_billing_linked", account.grokBillingLinked)
             .put("grok_v2_dates", JSONArray(account.grokBillingDates.map(LocalDate::toEpochDay)))
             .put("model_tokens", encodeBurn(account.modelTokens))
+            .put("codex_model_usage", encodeBurn(account.codexModels.usage))
+            .put("codex_model_turns", encodeBurn(account.codexModels.turns))
         val accountKey = "account_${provider.name}"
         if (encryptedToken == null) {
             val previousAccount = preferences.getString(accountKey, null)

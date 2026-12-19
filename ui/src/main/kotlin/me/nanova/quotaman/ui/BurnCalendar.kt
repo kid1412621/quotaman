@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.*
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -31,6 +32,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
@@ -116,9 +118,12 @@ internal fun BurnScreen(
                 calendar(null, overallOpen) { overallOpen = !overallOpen }
             }
             item(key = "providers", span = { GridItemSpan(maxLineSpan) }) {
-                SettingsCard {
-                    CollapseHeading("By provider", providersOpen) { providersOpen = !providersOpen }
-                }
+                SettingsCard(
+                    header = {
+                        SectionToggle("By provider", providersOpen, onToggle = { providersOpen = !providersOpen })
+                    },
+                    showContent = false,
+                )
             }
         }
         items(visibleProviders, key = { it.name }) { provider ->
@@ -136,20 +141,52 @@ internal fun BurnScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun CollapseHeading(title: String, expanded: Boolean, onToggle: () -> Unit) {
+internal fun SectionToggle(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    titleContent: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val haptics = LocalHapticFeedback.current
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "Section expand",
+    )
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).semantics {
-            heading()
-            stateDescription = if (expanded) "Expanded" else "Collapsed"
-        },
+        Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(
+                role = Role.Button,
+                onClick = {
+                    haptics.performHapticFeedback(
+                        if (expanded) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                    )
+                    onToggle()
+                },
+            )
+            .semantics {
+                heading()
+                stateDescription = if (expanded) "Expanded" else "Collapsed"
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
     ) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-        QuotaIcon("Expand", Modifier.rotate(if (expanded) 180f else 0f).semantics {
-            contentDescription = if (expanded) "Collapse $title" else "Expand $title"
-        })
+        leading?.invoke()
+        if (titleContent != null) titleContent()
+        else Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+        trailing?.invoke()
+        QuotaIcon(
+            "Expand",
+            Modifier.rotate(rotation).semantics {
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title"
+            },
+        )
     }
 }
 
@@ -208,24 +245,24 @@ private fun BurnCalendar(
 ) {
     val colors = MaterialTheme.colorScheme
     val feedback = LocalHapticFeedback.current
-    SettingsCard(containerColor = if (provider == null) colors.primaryContainer else colors.surfaceContainerLow) {
-        Row(
-            Modifier.fillMaxWidth().clickable(onClick = onToggle).semantics {
-                heading()
-                stateDescription = if (expanded) "Expanded" else "Collapsed"
-            },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
-        ) {
-            if (provider == null) {
-                Text("Overall", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            } else {
-                ProviderMark(provider)
-                ProviderName(provider, Modifier.weight(1f))
-            }
-            if (demo) StatusTag("Demo", colors.secondaryContainer, colors.onSecondaryContainer)
-            QuotaIcon("Expand", Modifier.rotate(if (expanded) 180f else 0f))
-        }
+    SettingsCard(
+        containerColor = if (provider == null) colors.primaryContainer else colors.surfaceContainerLow,
+        header = {
+            SectionToggle(
+                title = provider?.label ?: "Overall",
+                expanded = expanded,
+                onToggle = onToggle,
+                leading = provider?.let { { ProviderMark(it) } },
+                trailing = if (demo) {
+                    { StatusTag("Demo", colors.secondaryContainer, colors.onSecondaryContainer) }
+                } else null,
+                titleContent = if (provider == null) null else {
+                    { ProviderName(provider, Modifier.weight(1f)) }
+                },
+            )
+        },
+        showContent = expanded,
+    ) {
         if (!expanded) return@SettingsCard
         val dashboard = account?.connectionMethod == ConnectionMethod.GROK_DASHBOARD
         if (provider == Provider.GROK) {
@@ -350,6 +387,11 @@ private fun BurnCalendar(
             window.values.all { it == null } -> "History starts after two comparable refreshes. Earlier usage isn’t counted."
             else -> "Changes are counted on the day of refresh. Gaps and resets can hide usage."
         }, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        if (provider == Provider.CODEX && account != null) {
+            CodexModelBreakdown(account.codexModels, date, start, today) { selected ->
+                onSelect((selected.toEpochDay() - start.toEpochDay()).toInt())
+            }
+        }
     }
 }
 

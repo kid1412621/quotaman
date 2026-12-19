@@ -5,6 +5,8 @@ import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
 import me.nanova.quotaman.domain.BrowserApproval
 import me.nanova.quotaman.domain.BrowserConnectResult.Failure
+import me.nanova.quotaman.domain.BurnHistory
+import me.nanova.quotaman.domain.CodexModelHistory
 import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.ConnectionOption
 import me.nanova.quotaman.domain.ProviderAccess
@@ -18,8 +20,10 @@ import java.net.URLEncoder
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
@@ -118,7 +122,21 @@ internal class CodexAdapter(
                 200 -> {
                     val reading = readCodexUsage(response.json, clock.instant())
                     if (reading.allowances.isEmpty()) FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
-                    else reading.withCodexProfile(fetchTokenProfile(credential, cookie, http))
+                    else {
+                        val today = reading.fetchedAt.atZone(ZoneOffset.UTC).toLocalDate()
+                        val range = "start_date=${today.minusDays(90)}&group_by=day"
+                        // Breakdown includes end_date. Daily counts stop just before it.
+                        val usage = async {
+                            val path = "usage/daily-token-usage-breakdown?$range&end_date=$today&units=percent"
+                            readCodexModels(report(path, credential, cookie), percentages = true)
+                        }
+                        val turns = async {
+                            val path = "analytics/daily-workspace-usage-counts?$range&end_date=${today.plusDays(1)}&workspace_user=true"
+                            readCodexModels(report(path, credential, cookie), percentages = false)
+                        }
+                        reading.withCodexProfile(report("profiles/me", credential, cookie))
+                            .copy(codexModels = CodexModelHistory(usage.await(), turns.await()))
+                    }
                 }
                 401 -> FetchResult.Failed(AccountStatus.SIGN_IN_EXPIRED)
                 403, 404 -> FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
@@ -130,25 +148,11 @@ internal class CodexAdapter(
             FetchResult.Failed(AccountStatus.METRICS_UNAVAILABLE)
         }
     }
-}
 
-// Profile access is optional. Quota refresh must still succeed without it.
-private fun fetchTokenProfile(
-    credential: StoredCredential,
-    cookie: String?,
-    http: (
-        url: String,
-        payload: String?,
-        type: String?,
-        credential: StoredCredential?,
-        cookie: String?,
-        userAgent: String?,
-        revalidate: Boolean,
-    ) -> Response,
-): Response? =
-    try {
+    // Each report is optional. A failed request must not interrupt quota refresh.
+    private fun report(path: String, credential: StoredCredential, cookie: String?): Response? = try {
         http(
-            "https://chatgpt.com/backend-api/wham/profiles/me",
+            "https://chatgpt.com/backend-api/wham/$path",
             null,
             null,
             credential,
@@ -159,6 +163,34 @@ private fun fetchTokenProfile(
     } catch (_: IOException) {
         null
     }
+}
+
+internal fun readCodexModels(response: Response?, percentages: Boolean): BurnHistory = buildMap {
+    if (response?.status != 200) return@buildMap
+    val json = try { response.json } catch (_: JSONException) { return@buildMap }
+    if (json.optString("group_by") != "day") return@buildMap
+    if (percentages && json.optString("units") != "percent") return@buildMap
+    val days = json.optJSONArray("data") ?: return@buildMap
+    for (index in 0 until days.length()) {
+        val day = days.optJSONObject(index) ?: continue
+        val date = try {
+            LocalDate.parse(day.optString("date"))
+        } catch (_: DateTimeParseException) {
+            continue
+        }
+        val models = day.optJSONArray("models") ?: continue
+        val totals = mutableMapOf<String, Double>()
+        for (i in 0 until models.length()) {
+            val row = models.optJSONObject(i) ?: continue
+            val model = (row.opt("model") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val amount = row.optDouble(if (percentages) "credits" else "turns")
+            if (!amount.isFinite() || amount < 0 || (!percentages && amount % 1.0 != 0.0)) continue
+            // The same model can appear at multiple speeds.
+            totals[model] = (totals[model] ?: 0.0) + amount
+        }
+        if (totals.values.any { it > 0 } && totals.values.sum().isFinite()) put(date, totals)
+    }
+}
 
 internal fun Reading.withCodexProfile(response: Response?): FetchResult.Success {
     if (response?.status != 200) {

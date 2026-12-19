@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Quotaman 0.2.25 (40) aligns Burn section headings and shows historic By model totals across the Burn range. Grok Build backfills missing model history, and providers that only report daily tokens appear as All models. ($GITHUB_SHA)" \
+            --release-notes "Quotaman 0.2.26 (41) adds daily Codex model activity in Burn. Select a day to see each model’s share of allowance use and reported turns. Token totals stay under All models. Burn headers now respond across the full width with haptic feedback, and model rows show provider icons. ($GITHUB_SHA)" \
             --non-interactive
