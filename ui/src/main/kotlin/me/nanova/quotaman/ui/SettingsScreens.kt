@@ -552,7 +552,7 @@ internal fun WidgetSettings(
         item {
             SettingsCard {
                 Text("Model burn", style = MaterialTheme.typography.titleLarge)
-                Text("Shows ranked token bars by model for the latest day with a model split. Tap the widget to open Burn.")
+                Text("Shows ranked token bars by model for the last 91 days. Tap the widget to open Burn.")
                 if (pinModelBurnWidget != null) {
                     FilledTonalButton(onClick = pinModelBurnWidget, shapes = ButtonDefaults.shapes()) { Text("Add model burn widget") }
                 } else {

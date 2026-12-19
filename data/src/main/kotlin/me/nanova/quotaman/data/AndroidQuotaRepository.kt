@@ -459,21 +459,23 @@ class AndroidQuotaRepository(
         val account = liveGrok() ?: return false
         if (!account.grokBillingLinked && account.connectionMethod != ConnectionMethod.GROK_DASHBOARD) return false
         val fetched = account.reading?.fetchedAt ?: return false
-        if (account.grokBillingDates.any { date ->
-                "profile:tokens" in account.burn[date].orEmpty() && date !in account.modelTokens
-            }) return true
+        if (account.needsModelBackfill()) return true
         return account.grokHistoryAt?.let { it < fetched } ?: true
     }
 
     suspend fun syncGrokHistory(): Boolean = withContext(Dispatchers.IO) {
         val provider = Provider.GROK
         val lock = locks.getValue(provider)
-        val (attempt, credential, previous) = lock.withLock {
+        val sync = lock.withLock {
             if (!needsGrokHistory()) return@withContext true
             val account = liveGrok() ?: return@withContext true
             val credential = accounts.credential(provider) ?: return@withContext true
-            Triple(connectionAttempts.getValue(provider), credential, account.grokHistoryAt)
+            GrokHistorySync(connectionAttempts.getValue(provider), credential, account.grokHistoryAt, account.needsModelBackfill())
         }
+        val attempt = sync.attempt
+        val credential = sync.credential
+        val previous = sync.previous
+        val fullBackfill = sync.fullBackfill
         val now = clock.instant()
         val zone = ZoneId.systemDefault()
         var retry = false
@@ -494,7 +496,7 @@ class AndroidQuotaRepository(
                     renewed.access
                 }
             } else grok.dashboard.billingToken(credential)
-            GrokBilling(token).history(previous, now, zone)
+            GrokBilling(token).history(if (fullBackfill) null else previous, now, zone)
         } catch (_: GrokBillingAuthRequired) {
             null
         } catch (_: IOException) {
@@ -705,6 +707,13 @@ class AndroidQuotaRepository(
         mutableState.update { it.copy(settings = settings) }
     }
 }
+
+private data class GrokHistorySync(
+    val attempt: Long,
+    val credential: StoredCredential,
+    val previous: Instant?,
+    val fullBackfill: Boolean,
+)
 
 private data class PendingOAuth(
     val verifier: String,

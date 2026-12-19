@@ -36,13 +36,10 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import me.nanova.quotaman.domain.ModelBurn
 import me.nanova.quotaman.domain.MonitorState
-import me.nanova.quotaman.domain.latestModelBurnDate
 import me.nanova.quotaman.domain.modelBurn
 import me.nanova.quotaman.ui.accentRes
 import java.text.NumberFormat
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 class ModelBurnWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget = ModelBurnWidget()
@@ -68,8 +65,7 @@ private fun ModelBurnContent(state: MonitorState) {
     val today = LocalDate.now()
     val start = today.minusDays(90)
     val providers = state.widgetOrder.filter { it in state.widgetProviders && (state.demo || it in state.accounts) }
-    val date = state.latestModelBurnDate(providers, start, today) ?: today
-    val rows = state.modelBurn(providers, date).take(if (size.height.value < 180) 3 else 5)
+    val rows = state.modelBurn(providers, start, today).take(if (size.height.value < 180) 3 else 5)
     val open = actionStartActivity(Intent(context, MainActivity::class.java).apply {
         data = Uri.Builder().scheme("quotaman").authority("burn").appendPath(OVERALL_BURN).appendPath("models").build()
         putExtra(PROVIDER_EXTRA, OVERALL_BURN)
@@ -97,7 +93,7 @@ private fun ModelBurnContent(state: MonitorState) {
     Column(root) {
         Text("Models", style = TextStyle(color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp))
         Text(
-            "${date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))} · $amount tokens",
+            "Last 91 days · $amount tokens",
             style = TextStyle(color = colors.onSurface, fontSize = 12.sp),
             maxLines = 1,
         )

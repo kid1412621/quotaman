@@ -18,6 +18,11 @@ internal fun String.grokIdOrNull(): String? = trim().takeIf { it.isNotEmpty() }?
 
 internal fun isGrokCodingProduct(product: String) = product == "grok-build" || product == "cursor"
 
+internal fun me.nanova.quotaman.domain.Account.needsModelBackfill(): Boolean {
+    val tokenDates = burn.filterValues { "profile:tokens" in it }.keys + grokBillingDates
+    return tokenDates.any { it !in modelTokens }
+}
+
 internal data class GrokTokenHistory(
     val daily: Map<LocalDate, Long>,
     val models: Map<LocalDate, Map<String, Long>>,

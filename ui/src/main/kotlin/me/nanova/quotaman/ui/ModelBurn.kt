@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import me.nanova.quotaman.domain.ModelBurn
 import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.Provider
-import me.nanova.quotaman.domain.latestModelBurnDate
 import me.nanova.quotaman.domain.modelBurn
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -37,14 +36,11 @@ internal fun ModelBurnSection(
     providers: List<Provider>,
     start: LocalDate,
     today: LocalDate,
-    selected: LocalDate,
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    val rows = state.modelBurn(providers, selected)
-    val latest = if (rows.isEmpty()) state.latestModelBurnDate(providers, start, today) else selected
-    val shown = if (rows.isEmpty() && latest != null) state.modelBurn(providers, latest) else rows
-    val date = latest ?: selected
+    val rows = state.modelBurn(providers, start, today)
+    val range = "${start.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))} – ${today.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))}"
     SettingsCard {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onToggle).semantics {
@@ -59,28 +55,21 @@ internal fun ModelBurnSection(
         }
         if (!expanded) return@SettingsCard
         Text(
-            date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),
+            range,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (shown.isEmpty()) {
+        if (rows.isEmpty()) {
             Text(
-                if (state.demo) "No sample model totals for this date."
-                else "No provider reported tokens by model for this date. Grok Build and Copilot can include a model on each billing row.",
+                if (state.demo) "No sample model totals in this range."
+                else "No provider reported token totals in this range.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            if (rows.isEmpty() && latest != null && latest != selected) {
-                Text(
-                    "No model totals for the selected day. Showing ${latest.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))}.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            ModelBurnBars(shown)
+            ModelBurnBars(rows)
             Text(
-                "Bars compare tokens for the selected date. Codex, Claude, Gemini and Antigravity currently report daily totals or quota, not a model split.",
+                "Bars add tokens across the Burn history range. Providers that report only a daily total appear as All models.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

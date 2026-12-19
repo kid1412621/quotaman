@@ -166,14 +166,24 @@ class BurnTest {
     }
 
     @Test fun modelBurnRanksProvidersAndKeepsDemoSeparate() {
-        val grok = account.copy(modelTokens = mapOf(day to mapOf("grok-4" to 40.0, "cursor-small" to 10.0)))
+        val grok = account.copy(modelTokens = mapOf(
+            day.minusDays(1) to mapOf("grok-4" to 15.0),
+            day to mapOf("grok-4" to 40.0, "cursor-small" to 10.0),
+        ))
         val copilot = account.copy(modelTokens = mapOf(day to mapOf("GPT-5" to 70.0)))
         val live = MonitorState(false, emptyMap(), mapOf(Provider.GROK to grok, Provider.COPILOT to copilot), emptySet(), emptyMap())
         val rows = live.modelBurn(live.monitoredProviders, day)
         assertEquals(listOf("GPT-5", "grok-4", "cursor-small"), rows.map { it.model })
         assertEquals(listOf(Provider.COPILOT, Provider.GROK, Provider.GROK), rows.map { it.provider })
+        val history = live.modelBurn(live.monitoredProviders, day.minusDays(1), day)
+        assertEquals(listOf("GPT-5", "grok-4", "cursor-small"), history.map { it.model })
+        assertEquals(55.0, history.first { it.model == "grok-4" }.tokens, 0.0)
         val demo = live.copy(demo = true, samples = mapOf(Provider.GROK to account.reading!!))
         assertTrue(demo.modelBurn(listOf(Provider.GROK), day).all { it.provider == Provider.GROK })
         assertEquals(day, live.latestModelBurnDate(live.monitoredProviders, day.minusDays(2), day))
+        val codex = account.copy(burn = mapOf(day.minusDays(1) to mapOf(dailyTokensBurnKey to 30.0), day to mapOf(dailyTokensBurnKey to 120.0)))
+        val fallback = MonitorState(false, emptyMap(), mapOf(Provider.CODEX to codex), emptySet(), emptyMap())
+        assertEquals(listOf("All models"), fallback.modelBurn(listOf(Provider.CODEX), day).map { it.model })
+        assertEquals(150.0, fallback.modelBurn(listOf(Provider.CODEX), day.minusDays(1), day).single().tokens, 0.0)
     }
 }

@@ -215,21 +215,46 @@ data class ModelBurn(
 }
 
 fun MonitorState.modelBurn(providers: List<Provider>, date: LocalDate): List<ModelBurn> =
-    providers.flatMap { provider ->
-        modelTokens(provider, date).map { (model, tokens) -> ModelBurn(provider, model, tokens) }
-    }.filter { it.tokens > 0 }.sortedWith(compareByDescending<ModelBurn> { it.tokens }.thenBy { it.key })
+    modelBurn(providers, date, date)
+
+fun MonitorState.modelBurn(providers: List<Provider>, start: LocalDate, today: LocalDate): List<ModelBurn> {
+    val totals = mutableMapOf<Pair<Provider, String>, Double>()
+    for (epoch in start.toEpochDay()..today.toEpochDay()) {
+        val date = LocalDate.ofEpochDay(epoch)
+        for (provider in providers) {
+            for ((model, tokens) in modelTokens(provider, date)) {
+                if (tokens > 0) totals[provider to model] = (totals[provider to model] ?: 0.0) + tokens
+            }
+        }
+    }
+    return totals.map { (key, tokens) -> ModelBurn(key.first, key.second, tokens) }
+        .sortedWith(compareByDescending<ModelBurn> { it.tokens }.thenBy { it.key })
+}
 
 fun MonitorState.latestModelBurnDate(providers: List<Provider>, start: LocalDate, today: LocalDate): LocalDate? =
     (today.toEpochDay() downTo start.toEpochDay()).map(LocalDate::ofEpochDay)
         .firstOrNull { date -> modelBurn(providers, date).isNotEmpty() }
 
 private fun MonitorState.modelTokens(provider: Provider, date: LocalDate): Map<String, Double> {
-    if (!demo) return accounts[provider]?.modelTokens?.get(date).orEmpty()
+    if (!demo) {
+        val stored = accounts[provider]?.modelTokens?.get(date).orEmpty().filterValues { it > 0 }
+        if (stored.isNotEmpty()) return stored
+        val daily = dailyTokenTotal(provider, date) ?: return emptyMap()
+        return if (daily > 0) mapOf("All models" to daily) else emptyMap()
+    }
     if (kotlin.random.Random(date.toEpochDay() * 31 + provider.ordinal).nextInt(3) == 0) return emptyMap()
     return demoModels(provider).mapIndexed { index, model ->
         val random = kotlin.random.Random(date.toEpochDay() + provider.ordinal * 17L + index * 13L + model.hashCode())
         model to if (random.nextInt(5) == 0) 0.0 else random.nextInt(if (index == 0) 90000 else 40000).toDouble()
     }.toMap()
+}
+
+private fun MonitorState.dailyTokenTotal(provider: Provider, date: LocalDate): Double? {
+    val account = accounts[provider] ?: return null
+    account.modelTokens[date]?.values?.sum()?.takeIf { it > 0 }?.let { return it }
+    account.dailyReports[date]?.values?.get(CopilotMetric.TOKENS.window.burnKey)?.let { return it }
+    return account.burn[date]?.get(dailyTokensBurnKey)
+        ?: account.burn[date]?.entries?.firstOrNull { it.key.endsWith(":tokens") }?.value
 }
 
 private fun demoModels(provider: Provider) = when (provider) {

@@ -16,11 +16,11 @@ For Codex and Grok Build, the calendar shows **Daily tokens** whenever there are
 
 With multiple providers, **Burn** opens with **Overall** above the individual calendars. Tap **Burn** again to return to the top. **Overall** adds available token counts once per provider per day. Providers that report only credits or percentages stay on their own calendars. **Show breakdown** lists contributing providers and flags missing readings.
 
-**By model** ranks token totals with a bar chart for the selected day. Grok Build Billing V2 and Copilot daily reports can include a model on each usage row. Codex currently reports a daily total without a model split. Claude, Gemini and Antigravity currently report quota windows. If the selected day has no model totals, Burn shows the latest day that does.
+**By model** ranks token totals with a bar chart across the same Burn history range. Grok Build Billing V2 and Copilot daily reports can include a model on each usage row. Codex currently reports a daily total without a model split, so those tokens appear as **All models**. Claude, Gemini and Antigravity currently report quota windows.
 
 Choose **Widget → Add daily burn widget** or find **Quotaman (Daily burn)** in the launcher. With multiple providers enabled, tap the name to switch between **Overall** and individual providers. Tap the metric to change it. Each copy remembers its own selection. Tap the chart to open that metric in **Burn**. The widget’s **Overall** includes only enabled providers, while the app’s **Overall** includes all monitored providers.
 
-Choose **Widget → Add model burn widget** or find **Quotaman (Model burn)** in the launcher. It shows ranked bars for the latest day with model totals among enabled providers. Tap it to open **Burn** at **By model**.
+Choose **Widget → Add model burn widget** or find **Quotaman (Model burn)** in the launcher. It shows ranked bars for the last 91 days of model totals among enabled providers. Tap it to open **Burn** at **By model**.
 
 The Burn widget uses soft gray for missing days and a stronger gray for measured zero. Four activity levels use the provider accent or the theme’s primary color for Overall. The strongest shade marks the visible peak range.
 

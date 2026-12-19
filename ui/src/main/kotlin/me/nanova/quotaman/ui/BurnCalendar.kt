@@ -116,7 +116,9 @@ internal fun BurnScreen(
                 calendar(null, overallOpen) { overallOpen = !overallOpen }
             }
             item(key = "providers", span = { GridItemSpan(maxLineSpan) }) {
-                CollapseHeading("By provider", providersOpen) { providersOpen = !providersOpen }
+                SettingsCard {
+                    CollapseHeading("By provider", providersOpen) { providersOpen = !providersOpen }
+                }
             }
         }
         items(visibleProviders, key = { it.name }) { provider ->
@@ -128,7 +130,6 @@ internal fun BurnScreen(
         item(key = "models", span = { GridItemSpan(maxLineSpan) }) {
             ModelBurnSection(
                 state, providers, start, today,
-                LocalDate.ofEpochDay(selectedDay.coerceIn(start.toEpochDay(), today.toEpochDay())),
                 expanded = modelsOpen, onToggle = { modelsOpen = !modelsOpen },
             )
         }
@@ -146,7 +147,9 @@ internal fun CollapseHeading(title: String, expanded: Boolean, onToggle: () -> U
         horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
     ) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-        QuotaIcon("Expand", Modifier.rotate(if (expanded) 180f else 0f))
+        QuotaIcon("Expand", Modifier.rotate(if (expanded) 180f else 0f).semantics {
+            contentDescription = if (expanded) "Collapse $title" else "Expand $title"
+        })
     }
 }
 
