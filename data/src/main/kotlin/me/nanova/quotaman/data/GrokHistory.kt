@@ -18,7 +18,19 @@ internal fun String.grokIdOrNull(): String? = trim().takeIf { it.isNotEmpty() }?
 
 internal fun isGrokCodingProduct(product: String) = product == "grok-build" || product == "cursor"
 
-internal fun MutableMap<LocalDate, Long>.addGrokTokens(date: LocalDate, counters: JSONObject) {
+internal data class GrokTokenHistory(
+    val daily: Map<LocalDate, Long>,
+    val models: Map<LocalDate, Map<String, Long>>,
+)
+
+internal fun grokBillingModel(row: JSONObject): String {
+    val extras = row.optJSONObject("displayExtras")
+    val model = extras?.optString("model")?.trim().orEmpty()
+        .ifBlank { row.optString("model").trim() }
+    return model.ifBlank { "Unknown" }.take(80)
+}
+
+internal fun MutableMap<LocalDate, Long>.addGrokTokens(date: LocalDate, counters: JSONObject): Long {
     val values = mutableMapOf<String, Long>()
     for (key in counters.keys()) {
         val name = key.lowercase().replace(' ', '-')
@@ -27,7 +39,10 @@ internal fun MutableMap<LocalDate, Long>.addGrokTokens(date: LocalDate, counters
         require(count >= 0 && name !in values)
         values[name] = count
     }
-    if (values.isNotEmpty()) this[date] = values.values.fold(this[date] ?: 0L, Math::addExact)
+    if (values.isEmpty()) return 0
+    val added = values.values.fold(0L, Math::addExact)
+    this[date] = Math.addExact(this[date] ?: 0L, added)
+    return added
 }
 
 private val tokenCounters = setOf(

@@ -1,24 +1,28 @@
 # Quotaman
 
-Quotaman helps you decide which AI coding tool to use next. It opens in demo mode with six providers. Turn demo mode off in **Settings** or connect an account to see live data.
+Quotaman helps you decide which AI coding tool to use next. It opens in demo mode with six providers. Turn demo mode off in **Settings** or connect a provider to see live data.
 
-- **Quota** shows current limits and reset times. Tap an account to inspect every window and choose which ones appear on its card. The tightest included limit determines readiness even if you hide that window. Stale readings and failed connections count as unknown.
-- **Burn** shows usage history for the same accounts in the same order. **View burn history** in quota details jumps to that account’s history. Back returns to its limits.
-- **Accounts** manages real connections and notifications, including while demo mode is on. Quotaman supports one connection per provider.
+- **Quota** shows current limits and reset times. Tap a provider to inspect every window and choose which ones appear on its card. The tightest included limit determines readiness even if you hide that window. Stale readings and failed connections count as unknown.
+- **Burn** shows usage history for the same providers in the same order. **View burn history** in quota details jumps to that provider’s history. Back returns to its limits.
+- **Providers** manages real connections and notifications, including while demo mode is on. Quotaman supports one connection per provider.
 
 ## Daily burn
 
-Starting with 0.2.0, Quotaman installs separately from AI Quota Monitor. Connect your accounts again and add new widgets. Existing data stays in the previous app.
+Starting with 0.2.0, Quotaman installs separately from AI Quota Monitor. Connect your providers again and add new widgets. Existing data stays in the previous app.
 
-In **Burn**, tap a chip above each account’s calendar to switch metrics. Tap a day or use the arrows to compare the same date across accounts. Each 13-week calendar runs Monday to Sunday in each column. An outline means there is no reading for that metric. A filled neutral square means zero observed change. The strongest color marks the highest range for that window.
+In **Burn**, tap a section heading to collapse or expand **Overall**, **By provider**, each provider calendar, or **By model**. Tap a chip above each provider’s calendar to switch metrics. Tap a day or use the arrows to compare the same date across providers. Each 13-week calendar runs Monday to Sunday in each column. An outline means there is no reading for that metric. A filled neutral square means zero observed change. The strongest color marks the highest range for that window.
 
-The app and widget default to **Activity** for Overall. For Codex and Grok Build, the calendar shows **Daily tokens** whenever there are token reports in the visible range. Missing days stay blank. **Latest tokens** jumps to the most recent reported day. If no tokens have been reported in that range, the calendar can show daily quota changes in percentage points. Quota changes still contribute to Overall activity.
+For Codex and Grok Build, the calendar shows **Daily tokens** whenever there are token reports in the visible range. Missing days stay blank. **Latest tokens** jumps to the most recent reported day. If no tokens have been reported in that range, the calendar can show daily quota changes in percentage points.
 
-With multiple accounts, **Burn** opens with **Overall** above the individual calendars. Tap **Burn** again to return to the top. **Activity** counts each account with observed usage once per day, including accounts that report only credits or percentages. **Total tokens** adds available token counts once per provider per day. **Show breakdown** lists contributing accounts and flags missing readings.
+With multiple providers, **Burn** opens with **Overall** above the individual calendars. Tap **Burn** again to return to the top. **Overall** adds available token counts once per provider per day. Providers that report only credits or percentages stay on their own calendars. **Show breakdown** lists contributing providers and flags missing readings.
 
-Choose **Widget → Add daily burn widget** or find **Quotaman (Daily burn)** in the launcher. With multiple providers enabled, tap the name to switch between **Overall** and individual providers. Tap the metric to change it. Each copy remembers its own selection. Tap the chart to open that metric in **Burn**. The widget’s **Overall** includes only enabled providers, while the app’s **Overall** includes all monitored accounts.
+**By model** ranks token totals with a bar chart for the selected day. Grok Build Billing V2 and Copilot daily reports can include a model on each usage row. Codex currently reports a daily total without a model split. Claude, Gemini and Antigravity currently report quota windows. If the selected day has no model totals, Burn shows the latest day that does.
 
-The Burn widget uses soft gray for missing days and a stronger gray for measured zero. Four activity levels use the account accent or the theme’s primary color for Overall. The strongest shade marks the visible peak range.
+Choose **Widget → Add daily burn widget** or find **Quotaman (Daily burn)** in the launcher. With multiple providers enabled, tap the name to switch between **Overall** and individual providers. Tap the metric to change it. Each copy remembers its own selection. Tap the chart to open that metric in **Burn**. The widget’s **Overall** includes only enabled providers, while the app’s **Overall** includes all monitored providers.
+
+Choose **Widget → Add model burn widget** or find **Quotaman (Model burn)** in the launcher. It shows ranked bars for the latest day with model totals among enabled providers. Tap it to open **Burn** at **By model**.
+
+The Burn widget uses soft gray for missing days and a stronger gray for measured zero. Four activity levels use the provider accent or the theme’s primary color for Overall. The strongest shade marks the visible peak range.
 
 Resizing changes the number of days shown while keeping the squares the same size. Short widgets read left to right, ending with today at the bottom right. Taller widgets show up to 13 Monday–Sunday columns. The abbreviation **pp** means percentage points.
 
@@ -28,7 +32,7 @@ Codex refresh also requests the [profile's daily token totals](https://github.co
 
 ### Grok Build
 
-**Grok dashboard** is an experimental alternative to **Device code**. Choose **Accounts → Grok Build → Connect → Grok dashboard**. For an existing connection, use **Manage connection → Switch connection method**. Switching methods clears local Grok history and any separate billing link once the new connection returns quota. Device code then needs a new billing link for daily tokens. Dashboard tries to sync automatically. Reauthenticating with the same method keeps the link and history when the account matches.
+**Grok dashboard** is an experimental alternative to **Device code**. Choose **Providers → Grok Build → Connect → Grok dashboard**. For an existing connection, use **Manage connection → Switch connection method**. Switching methods clears local Grok history and any separate billing link once the new connection returns quota. Device code then needs a new billing link for daily tokens. Dashboard tries to sync automatically. Reauthenticating with the same method keeps the link and history when the account matches.
 
 **Sign in and create key** opens a browser. Approving the [Grok Build SDK login](https://docs.grok.com/build/agents-window/sdk/typescript) creates a user API key named Quotaman for 90 days. This key can run billable agents. Quotaman uses it only for usage reads, encrypts it on the device and requires a new sign-in when it expires. Disconnecting or switching removes the key locally. Revoke old keys in Grok Dashboard → API Keys, including any left after an interrupted setup.
 
@@ -54,17 +58,17 @@ Use JDK 25 and Android SDK platform 37.1. Open the repository in Android Studio,
 .\gradlew.bat :app:assembleDebug :domain:test
 ```
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The app runs on Android 8.0 and later, with wallpaper-based dynamic color on Android 12 and later. Add **Quotaman** from the launcher’s widget picker. Set the app order in **Quota → Reorder** when tracking multiple accounts. Set a separate home-screen order in **Widget → Reorder widget providers**.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The app runs on Android 8.0 and later, with wallpaper-based dynamic color on Android 12 and later. Add **Quotaman** from the launcher’s widget picker. Set the app order in **Quota → Reorder** when tracking multiple providers. Set a separate home-screen order in **Widget → Reorder widget providers**.
 
 ## Architecture
 
 `domain` owns the quota model, repository contract, and refresh use case. `data` owns provider adapters, demo fixtures, and local storage. `ui` owns the Compose screens, ViewModel, shared UI resources, and Material 3 Expressive theme. `app` wires the modules and owns Glance, WorkManager, and Android notifications.
 
-Choose **Connect** in Accounts to see the available sign-in methods. When a provider offers more than one, **Recommended** marks the one that can keep refreshing on its own: a device code when that provider offers one, otherwise sign-in within the app. The phone browser is the fallback when an in-app page is blocked, and a pasted token is last. For an existing account, **Manage connection** shows its method and last successful refresh and lets you reauthenticate, switch methods when alternatives are available, or disconnect. A replacement must return quota data before it takes over.
+Choose **Connect** in Providers to see the available sign-in methods. When a provider offers more than one, **Recommended** marks the one that can keep refreshing on its own: a device code when that provider offers one, otherwise sign-in within the app. The phone browser is the fallback when an in-app page is blocked, and a pasted token is last. For an existing connection, **Manage connection** shows its method and last successful refresh and lets you reauthenticate, switch methods when alternatives are available, or disconnect. A replacement must return quota data before it takes over.
 
 Codex, Claude, Gemini, and Antigravity reuse a web session or a public CLI OAuth client. Copilot uses GitHub’s device flow or a personal access token. Those pages and tokens can change without notice, so a saved sign-in can stop returning quota until you connect again.
 
-Tokens and in-app web sessions are encrypted with Android Keystore-backed AES-GCM before they are persisted. Existing encrypted credentials still work, and the app identifies their original sign-in method where possible. Last successful readings stay on-device and visible after a failed refresh. The dashboard and widget use the same model and freshness rules. Live readings become stale after 30 minutes or when a reported reset has passed. Enable low-quota alerts and estimated reset reminders separately for each connected account in Accounts. Reset reminders are best effort and depend on a reported or documented reset time. Demo data never schedules notifications.
+Tokens and in-app web sessions are encrypted with Android Keystore-backed AES-GCM before they are persisted. Existing encrypted credentials still work, and the app identifies their original sign-in method where possible. Last successful readings stay on-device and visible after a failed refresh. The dashboard and widget use the same model and freshness rules. Live readings become stale after 30 minutes or when a reported reset has passed. Enable low-quota alerts and estimated reset reminders separately for each connected provider in Providers. Reset reminders are best effort and depend on a reported or documented reset time. Demo data never schedules notifications.
 
 ## Live provider validation
 
@@ -72,10 +76,10 @@ Documentation reviewed December 9, 2026. Signed-in responses still need testing 
 
 | Provider | Sign-in, account scope, and documented fields | Android status |
 | --- | --- | --- |
-| OpenAI Codex | In Accounts, choose **Connect → Sign in within app**. ChatGPT opens inside the app. The app stores the session cookie, exchanges it for an access token on each refresh, and reads Codex windows from the usage response. Device code remains available. | Experimental. The session and usage calls are the ones chatgpt.com uses and can change. [Codex usage model](https://github.com/openai/codex/blob/main/codex-rs/codex-backend-openapi-models/src/models/rate_limit_status_payload.rs) |
-| Claude Code | In Accounts, choose **Connect → Sign in within app** or **Sign in with browser**. Claude’s approval returns to this app through a local callback. The app exchanges that approval for a token, stores the token, refreshes it when it expires, and reads the 5-hour and weekly limits. | Uses Claude Code’s public OAuth client and the usage call Claude Code uses. That call can change. [Claude usage limits](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work) |
-| Gemini | In Accounts, choose **Connect → Sign in within app**. Gemini opens inside the app. The app stores the Google session cookies for gemini.google.com and reads the 5-hour and weekly pools from the usage page. | Experimental. The usage query is the one gemini.google.com/usage uses and can change. |
-| Google Antigravity | In Accounts, choose **Connect → Sign in within app** or **Sign in with browser**. Google’s approval returns to this app through a local callback. The app exchanges that approval for a token, stores the token, refreshes it when it expires, and reads model-group quotas. | Experimental. Uses the public Antigravity CLI OAuth client unless the build overrides it. The quota calls are the ones the Antigravity CLI uses and can change. [Antigravity model quotas](https://antigravity.google/docs/cli/commands/usage/) |
+| OpenAI Codex | In Providers, choose **Connect → Sign in within app**. ChatGPT opens inside the app. The app stores the session cookie, exchanges it for an access token on each refresh, and reads Codex windows from the usage response. Device code remains available. | Experimental. The session and usage calls are the ones chatgpt.com uses and can change. [Codex usage model](https://github.com/openai/codex/blob/main/codex-rs/codex-backend-openapi-models/src/models/rate_limit_status_payload.rs) |
+| Claude Code | In Providers, choose **Connect → Sign in within app** or **Sign in with browser**. Claude’s approval returns to this app through a local callback. The app exchanges that approval for a token, stores the token, refreshes it when it expires, and reads the 5-hour and weekly limits. | Uses Claude Code’s public OAuth client and the usage call Claude Code uses. That call can change. [Claude usage limits](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work) |
+| Gemini | In Providers, choose **Connect → Sign in within app**. Gemini opens inside the app. The app stores the Google session cookies for gemini.google.com and reads the 5-hour and weekly pools from the usage page. | Experimental. The usage query is the one gemini.google.com/usage uses and can change. |
+| Google Antigravity | In Providers, choose **Connect → Sign in within app** or **Sign in with browser**. Google’s approval returns to this app through a local callback. The app exchanges that approval for a token, stores the token, refreshes it when it expires, and reads model-group quotas. | Experimental. Uses the public Antigravity CLI OAuth client unless the build overrides it. The quota calls are the ones the Antigravity CLI uses and can change. [Antigravity model quotas](https://antigravity.google/docs/cli/commands/usage/) |
 | GitHub Copilot | Choose **Device code** to authorize Quotaman or use a fine-grained personal access token with **Plan: read** for personally billed Copilot plans. The REST report exposes daily and monthly gross, discounted and net credits, and can include input and output token counts. Organization- and enterprise-billed usage require different endpoints and permissions. | The app shows reported quantities and the documented personal allowance reset at midnight UTC on the first of each month. The report omits the account-specific included balance. An empty month still allows importing previous days. The separate Copilot SDK quota RPC requires the Copilot runtime and has no documented Android setup. [GitHub REST billing usage](https://docs.github.com/en/rest/billing/usage?apiVersion=2026-03-10#get-billing-ai-credit-usage-report-for-a-user), [Individual reset schedule](https://docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing), [Copilot quota RPC](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing#account-quota-and-premium-interactions), [Copilot SDK setup](https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup/bundled-cli) |
 | Grok Build | Choose **Grok dashboard** for model allowances or **Device code** for current xAI quota. Both support linking personal Billing V2 history in Burn. | Experimental Android adapter using the Grok Build CLI’s device grant and billing endpoint. [Grok Build device sign-in](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-login/src/device_code.rs), [Grok Build billing](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/extensions/billing.rs) |
 | Grok Web | Grok website and app plans have their own product usage surfaces. | Evaluated separately. No documented Grok Web balance or reset API was identified for use as a Grok Build data source. [Grok website and apps FAQ](https://docs.grok.com/grok/faq) |
@@ -86,7 +90,7 @@ OpenAI documents direct Android sign-in with a registered public client and an H
 
 ### Connect Copilot with a device code
 
-1. Open **Accounts → GitHub Copilot → Connect → Device code**.
+1. Open **Providers → GitHub Copilot → Connect → Device code**.
 2. Choose **Copy code and open GitHub**. Paste the code and review Quotaman’s request for read-only access to your plan.
 3. Approve access and return to Quotaman. The app checks quota or billing access before saving the encrypted credentials.
 
@@ -94,7 +98,7 @@ Quotaman uses the [AI Quotaman GitHub App](https://github.com/apps/ai-quotaman).
 
 ### Connect Copilot with a personal access token
 
-1. Open **Accounts → GitHub Copilot → Connect → Personal access token**. Choose **Create a token on GitHub** to [prefill the token name and Plan permission](https://github.com/settings/personal-access-tokens/new?name=Quotaman&plan=read).
+1. Open **Providers → GitHub Copilot → Connect → Personal access token**. Choose **Create a token on GitHub** to [prefill the token name and Plan permission](https://github.com/settings/personal-access-tokens/new?name=Quotaman&plan=read).
 2. Choose your personal account as the resource owner. Leave repository access at **Public repositories**. Under **Account permissions**, verify **Plan → Read-only**. This is the only [permission the personal AI credit report requires](https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-a-user).
 3. Generate and copy the fine-grained token. In Quotaman tap **Paste**, then **Connect**.
 

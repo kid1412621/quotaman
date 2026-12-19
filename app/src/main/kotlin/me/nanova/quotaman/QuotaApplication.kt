@@ -76,6 +76,7 @@ class QuotaApplication : Application() {
         QuotaWidget().updateAll(this)
         QuotaBatteryWidget().updateAll(this)
         BurnWidget().updateAll(this)
+        ModelBurnWidget().updateAll(this)
     }
 }
 
@@ -84,6 +85,7 @@ class GrokHistoryWorker(context: Context, parameters: WorkerParameters) : Corout
         val app = applicationContext as QuotaApplication
         val complete = app.repository.syncGrokHistory()
         BurnWidget().updateAll(app)
+        ModelBurnWidget().updateAll(app)
         return if (complete || runAttemptCount >= 2) Result.success() else Result.retry()
     }
 }
@@ -93,6 +95,7 @@ class CopilotHistoryWorker(context: Context, parameters: WorkerParameters) : Cor
         val app = applicationContext as QuotaApplication
         val complete = app.repository.syncCopilotHistory()
         BurnWidget().updateAll(app)
+        ModelBurnWidget().updateAll(app)
         return if (complete || runAttemptCount >= 2) Result.success() else Result.retry()
     }
 }

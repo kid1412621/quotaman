@@ -85,12 +85,13 @@ internal class GrokBilling(
         return body
     }
 
-    suspend fun history(previous: Instant?, now: Instant, zone: ZoneId): Map<LocalDate, Long> {
+    suspend fun history(previous: Instant?, now: Instant, zone: ZoneId): GrokTokenHistory {
         val earliest = now.atZone(zone).toLocalDate().minusDays(90)
         val first = previous?.takeIf { it <= now }?.atZone(zone)?.toLocalDate()?.minusDays(2)
             ?.coerceAtLeast(earliest) ?: earliest
         val start = first.atStartOfDay(zone).toInstant()
         val totals = mutableMapOf<LocalDate, Long>()
+        val models = mutableMapOf<LocalDate, MutableMap<String, Long>>()
         val seen = mutableSetOf<String>()
         var owner: String? = null
         var pages = 0
@@ -126,7 +127,13 @@ internal class GrokBilling(
                         if (!seen.add(item)) continue
                         if (row.opt("hasTokenMeters") == false) continue
                         try {
-                            totals.addGrokTokens(at.atZone(zone).toLocalDate(), row.getJSONObject("usage"))
+                            val date = at.atZone(zone).toLocalDate()
+                            val added = totals.addGrokTokens(date, row.getJSONObject("usage"))
+                            if (added > 0) {
+                                val day = models.getOrPut(date) { mutableMapOf() }
+                                val model = grokBillingModel(row)
+                                day[model] = Math.addExact(day[model] ?: 0L, added)
+                            }
                         } catch (_: IllegalArgumentException) {
                             throw JSONException("Invalid billing counters")
                         } catch (_: ArithmeticException) {
@@ -157,7 +164,7 @@ internal class GrokBilling(
                 if (pages != before + 1) throw unsupported
             }
         }
-        return totals
+        return GrokTokenHistory(totals, models.mapValues { it.value.toMap() })
     }
 
     private companion object {

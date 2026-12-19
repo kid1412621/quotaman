@@ -32,8 +32,7 @@ class BurnTest {
         assertEquals(dailyTokensBurnKey, display.selectedBurnSeries("build:%").key)
         assertEquals(listOf(120.0, null), display.single().values)
         val overall = state.combinedBurn(listOf(Provider.GROK), yesterday, day)
-        assertEquals(listOf(120.0, null), overall.first().values)
-        assertEquals(listOf(1.0, 1.0), overall.last().values)
+        assertEquals(listOf(120.0, null), overall.single().values)
         assertEquals("build:%", state.calendarSeries(Provider.GROK, day, day).single().key)
         val zero = monitor(grok.withGrokTokens(mapOf(day to 0L), day))
         assertEquals(listOf(0.0), zero.calendarSeries(Provider.GROK, day, day).single().values)
@@ -82,7 +81,7 @@ class BurnTest {
         assertEquals(4.0, saved.burn.getValue(day).getValue("short:%"), 1e-6)
     }
 
-    @Test fun combinedCountsOnlyTokensAndOneActivityPerProvider() {
+    @Test fun combinedCountsOnlyReportedTokens() {
         val codex = account.copy(burn = mapOf(
             day to mapOf("profile:tokens" to 20.0, "short:%" to 30.0, "weekly:%" to 8.0),
             day.minusDays(1) to mapOf("profile:tokens" to 0.0)))
@@ -92,11 +91,10 @@ class BurnTest {
         val accounts = mapOf(Provider.CODEX to codex, Provider.COPILOT to copilot, Provider.CLAUDE to claude)
         val state = MonitorState(false, emptyMap(), accounts, emptySet(), emptyMap())
         val total = state.combinedBurn(Provider.entries, day.minusDays(2), day)
-        assertEquals(listOf(null, 0.0, 90.0), total.first().values)
-        assertEquals(listOf(null, 0.0, 3.0), total.last().values)
-        assertEquals(2, total.first().sources.size)
-        assertEquals(20.0, state.combinedBurn(listOf(Provider.CODEX), day, day).first().values.single()!!, 0.0)
-        assertEquals("providers", state.combinedBurn(listOf(Provider.CLAUDE), day, day).single().unit)
+        assertEquals(listOf(null, 0.0, 90.0), total.single().values)
+        assertEquals(2, total.single().sources.size)
+        assertEquals(20.0, state.combinedBurn(listOf(Provider.CODEX), day, day).single().values.single()!!, 0.0)
+        assertTrue(state.combinedBurn(listOf(Provider.CLAUDE), day, day).isEmpty())
     }
 
     @Test fun resizedCalendarAdaptsToBothAxes() {
@@ -146,12 +144,13 @@ class BurnTest {
         assertTrue(state.combinedBurn(state.monitoredProviders, day, day).isEmpty())
     }
 
-    @Test fun overallDemoActivityIncludesDaysOffAcrossAllAccountWindows() {
+    @Test fun overallDemoTokensIncludeDaysOffAcrossProvidersThatReportTokens() {
         val samples = Provider.entries.associateWith { snapshot(0, 90.0, 120.0) }
         val state = MonitorState(true, samples, emptyMap(), emptySet(), emptyMap())
-        val activity = state.combinedBurn(state.monitoredProviders, day.minusDays(90), day).single { it.key == "activity" }
-        assertTrue(activity.values.distinct().size > 1)
-        assertTrue(activity.sources.values.all { days -> 0.0 in days && 1.0 in days })
+        val tokens = state.combinedBurn(state.monitoredProviders, day.minusDays(90), day).single()
+        assertEquals("tokens", tokens.key)
+        assertTrue(tokens.values.distinct().size > 1)
+        assertTrue(tokens.sources.values.all { days -> 0.0 in days && days.any { it != null && it > 0.0 } })
     }
 
     @Test fun widgetAndBurnPageShareTheSameDaysAndKeepDemoSeparate() {
@@ -164,5 +163,17 @@ class BurnTest {
         val compact = demo.burnValues(provider, window, day.minusDays(42), day)
         assertEquals(compact, demo.burnValues(provider, window, day.minusDays(84), day).takeLast(43))
         assertFalse(compact.contains(null))
+    }
+
+    @Test fun modelBurnRanksProvidersAndKeepsDemoSeparate() {
+        val grok = account.copy(modelTokens = mapOf(day to mapOf("grok-4" to 40.0, "cursor-small" to 10.0)))
+        val copilot = account.copy(modelTokens = mapOf(day to mapOf("GPT-5" to 70.0)))
+        val live = MonitorState(false, emptyMap(), mapOf(Provider.GROK to grok, Provider.COPILOT to copilot), emptySet(), emptyMap())
+        val rows = live.modelBurn(live.monitoredProviders, day)
+        assertEquals(listOf("GPT-5", "grok-4", "cursor-small"), rows.map { it.model })
+        assertEquals(listOf(Provider.COPILOT, Provider.GROK, Provider.GROK), rows.map { it.provider })
+        val demo = live.copy(demo = true, samples = mapOf(Provider.GROK to account.reading!!))
+        assertTrue(demo.modelBurn(listOf(Provider.GROK), day).all { it.provider == Provider.GROK })
+        assertEquals(day, live.latestModelBurnDate(live.monitoredProviders, day.minusDays(2), day))
     }
 }

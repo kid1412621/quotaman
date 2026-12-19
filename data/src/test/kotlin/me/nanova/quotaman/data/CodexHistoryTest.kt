@@ -19,7 +19,7 @@ class CodexHistoryTest {
         "reset_at":${midnight.plusSeconds(resetHour * 3600).epochSecond}}}}
     """), midnight.plusSeconds(hour * 3600))
 
-    @Test fun dailyCalendarKeepsMissingDatesBlankWhileOverallCountsQuotaActivity() {
+    @Test fun dailyCalendarKeepsMissingDatesBlankWhileOverallSumsReportedTokens() {
         val tokens = readCodexDailyTokens(JSONObject("""
             {"stats":{"daily_usage_buckets":[{"start_date":"2026-12-12","tokens":123}]}}
         """))
@@ -33,9 +33,8 @@ class CodexHistoryTest {
         assertEquals("codex/primary:%", fallback.single().key)
         assertEquals(13.0, fallback.single().values.single()!!, 1e-6)
         val overall = state.combinedBurn(state.monitoredProviders, today.minusDays(1), today)
-        assertEquals("activity", overall.selectedBurnSeries(null).key)
-        assertEquals(1.0, overall.selectedBurnSeries(null).values.last()!!, 0.0)
-        assertNull(overall.selectedBurnSeries("tokens").values.last())
+        assertEquals("tokens", overall.selectedBurnSeries(null).key)
+        assertEquals(listOf(123.0, null), overall.selectedBurnSeries(null).values)
 
         val updated = account.refreshed(quota(10, 12, 23), zone, mapOf(today to 0L))
         val later = state.copy(accounts = mapOf(Provider.CODEX to updated)).calendarSeries(Provider.CODEX, today, today)

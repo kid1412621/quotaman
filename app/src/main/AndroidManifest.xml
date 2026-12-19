@@ -28,6 +28,10 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/burn_widget" />
         </receiver>
+        <receiver android:name=".ModelBurnWidgetReceiver" android:exported="false" android:label="@string/model_burn_widget_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/model_burn_widget" />
+        </receiver>
         <receiver android:name=".QuotaWidgetReceiver" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget" />

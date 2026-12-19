@@ -211,7 +211,22 @@ class GrokDashboardTest {
         }
         val actual = billing.history(now, now, zone)
         assertEquals(2, calls)
-        assertEquals(mapOf(today.minusDays(1) to 53L, today to 5L), actual)
+        assertEquals(mapOf(today.minusDays(1) to 53L, today to 5L), actual.daily)
+        assertEquals(mapOf("Unknown" to 53L), actual.models.getValue(today.minusDays(1)))
+        assertEquals(mapOf("Unknown" to 5L), actual.models.getValue(today))
+    }
+
+    @Test fun billingKeepsModelTotalsBesideDailyTokens() = runBlocking {
+        val billing = GrokBilling(jwt) { _, _ ->
+            page(
+                row("a").put("displayExtras", JSONObject().put("model", "grok-4")),
+                row("b").put("displayExtras", JSONObject().put("model", "grok-4")),
+                row("c").put("model", "cursor-small"),
+            )
+        }
+        val actual = billing.history(now, now, zone)
+        assertEquals(mapOf(today to 159L), actual.daily)
+        assertEquals(mapOf("grok-4" to 106L, "cursor-small" to 53L), actual.models.getValue(today))
     }
 
     @Test fun initialBackfillCovers91LocalDatesWithoutDoubleCountingWindowBoundaries() = runBlocking {
@@ -230,7 +245,7 @@ class GrokDashboardTest {
                 else -> error("Too many windows")
             }
         }
-        assertEquals(mapOf(today.minusDays(30) to 53L, today.minusDays(90) to 53L), billing.history(null, now, zone))
+        assertEquals(mapOf(today.minusDays(30) to 53L, today.minusDays(90) to 53L), billing.history(null, now, zone).daily)
         assertEquals(4, calls)
     }
 
@@ -243,7 +258,7 @@ class GrokDashboardTest {
             }
         }
         filtered.checkAccess(now)
-        assertEquals(mapOf(today to 106L), filtered.history(now, now, zone))
+        assertEquals(mapOf(today to 106L), filtered.history(now, now, zone).daily)
         val partial = GrokBilling(jwt) { url, _ ->
             if (url.contains("cursor=")) Response(400, "") else page(row("a"), next = "next")
         }
@@ -278,6 +293,6 @@ class GrokDashboardTest {
             }
             assertFalse(failure is GrokBillingAuthRequired)
         }
-        assertTrue(runBlocking { GrokBilling(jwt) { _, _ -> page() }.history(now, now, zone) }.isEmpty())
+        assertTrue(runBlocking { GrokBilling(jwt) { _, _ -> page() }.history(now, now, zone) }.daily.isEmpty())
     }
 }

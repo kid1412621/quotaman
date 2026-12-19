@@ -7,6 +7,7 @@ import java.time.ZoneId
 
 // Each window has its own counter. Adding session and weekly changes would count work twice.
 typealias BurnHistory = Map<LocalDate, Map<String, Double>>
+typealias ModelTokenHistory = Map<LocalDate, Map<String, Double>>
 
 // An empty report records a successful lookup without claiming zero usage.
 data class DailyReport(val checkedAt: Instant, val values: Map<String, Double>)
@@ -106,8 +107,25 @@ private fun BurnHistory.withDailyTokens(dailyTokens: Map<LocalDate, Long>, today
     return recent
 }
 
-fun Account.withGrokTokens(dailyTokens: Map<LocalDate, Long>, today: LocalDate): Account =
-    copy(burn = burn.withDailyTokens(dailyTokens, today))
+fun Account.withGrokTokens(
+    dailyTokens: Map<LocalDate, Long>,
+    today: LocalDate,
+    modelTokens: ModelTokenHistory = emptyMap(),
+): Account = copy(
+    burn = burn.withDailyTokens(dailyTokens, today),
+    modelTokens = this.modelTokens.withModelTokens(modelTokens, today),
+)
+
+fun ModelTokenHistory.withModelTokens(update: ModelTokenHistory, today: LocalDate): ModelTokenHistory {
+    if (update.isEmpty()) return filterKeys { it in today.minusDays(90)..today }
+    val recent = filterKeys { it in today.minusDays(90)..today }.toMutableMap()
+    for ((date, models) in update) {
+        if (date in today.minusDays(90)..today) {
+            recent[date] = models.filterValues { it.isFinite() && it >= 0 }
+        }
+    }
+    return recent
+}
 
 data class BurnSeries(
     val key: String,
@@ -122,7 +140,6 @@ data class BurnSeries(
 // even on days when that metric has no reading. Zero is a real observation.
 fun List<BurnSeries>.selectedBurnSeries(key: String?): BurnSeries =
     firstOrNull { it.key == key }
-        ?: firstOrNull { it.unit == "providers" }
         ?: firstOrNull { it.values.lastOrNull() != null }
         ?: first()
 
@@ -163,8 +180,8 @@ fun MonitorState.providerBurn(provider: Provider, start: LocalDate, today: Local
     }
 }
 
-// Keep quota observations for Overall activity, even when a calendar
-// has a daily token series and no longer needs separate quota controls.
+// Keep quota observations on a provider calendar when no daily token
+// series is available in the visible range.
 fun MonitorState.calendarSeries(provider: Provider, start: LocalDate, today: LocalDate): List<BurnSeries> {
     val series = providerBurn(provider, start, today)
     if (provider != Provider.GROK && provider != Provider.CODEX) return series
@@ -173,28 +190,53 @@ fun MonitorState.calendarSeries(provider: Provider, start: LocalDate, today: Loc
     return series.filterNot { it.key == dailyTokensBurnKey }.ifEmpty { listOf(tokens) }
 }
 
-// Count each provider once even if a session and a weekly limit move together.
-// A missing observation stays null, including when every provider is missing.
+// Overall burn sums reported token totals. Quota-only providers stay on
+// their own calendars because percentage and credit units cannot be added.
 fun MonitorState.combinedBurn(providers: List<Provider>, start: LocalDate, today: LocalDate): List<BurnSeries> {
     val series = providers.associateWith { providerBurn(it, start, today) }.filterValues { it.isNotEmpty() }
     if (series.isEmpty()) return emptyList()
     val days = series.values.first().first().values.indices
-    fun total(key: String, label: String, unit: String, sources: Map<Provider, List<Double?>>): BurnSeries {
-        val values = days.map { day ->
-            sources.values.mapNotNull { it[day] }.takeIf { it.isNotEmpty() }?.sum()
-        }
-        return BurnSeries(key, label, unit, values, sources)
-    }
     val tokens = series.mapNotNull { (provider, windows) ->
         windows.firstOrNull { it.unit == "tokens" }?.let { provider to it.values }
     }.toMap()
-    val activity = series.mapValues { (_, windows) ->
-        days.map { day ->
-            windows.mapNotNull { it.values[day] }.maxOrNull()?.let { if (it > 0) 1.0 else 0.0 }
-        }
+    if (tokens.isEmpty()) return emptyList()
+    val values = days.map { day ->
+        tokens.values.mapNotNull { it[day] }.takeIf { it.isNotEmpty() }?.sum()
     }
-    return buildList {
-        if (tokens.isNotEmpty()) add(total("tokens", "Total tokens", "tokens", tokens))
-        add(total("activity", "Active providers", "providers", activity))
-    }
+    return listOf(BurnSeries("tokens", "Total tokens", "tokens", values, tokens))
+}
+
+data class ModelBurn(
+    val provider: Provider,
+    val model: String,
+    val tokens: Double,
+) {
+    val key get() = "${provider.name}/$model"
+}
+
+fun MonitorState.modelBurn(providers: List<Provider>, date: LocalDate): List<ModelBurn> =
+    providers.flatMap { provider ->
+        modelTokens(provider, date).map { (model, tokens) -> ModelBurn(provider, model, tokens) }
+    }.filter { it.tokens > 0 }.sortedWith(compareByDescending<ModelBurn> { it.tokens }.thenBy { it.key })
+
+fun MonitorState.latestModelBurnDate(providers: List<Provider>, start: LocalDate, today: LocalDate): LocalDate? =
+    (today.toEpochDay() downTo start.toEpochDay()).map(LocalDate::ofEpochDay)
+        .firstOrNull { date -> modelBurn(providers, date).isNotEmpty() }
+
+private fun MonitorState.modelTokens(provider: Provider, date: LocalDate): Map<String, Double> {
+    if (!demo) return accounts[provider]?.modelTokens?.get(date).orEmpty()
+    if (kotlin.random.Random(date.toEpochDay() * 31 + provider.ordinal).nextInt(3) == 0) return emptyMap()
+    return demoModels(provider).mapIndexed { index, model ->
+        val random = kotlin.random.Random(date.toEpochDay() + provider.ordinal * 17L + index * 13L + model.hashCode())
+        model to if (random.nextInt(5) == 0) 0.0 else random.nextInt(if (index == 0) 90000 else 40000).toDouble()
+    }.toMap()
+}
+
+private fun demoModels(provider: Provider) = when (provider) {
+    Provider.CODEX -> listOf("gpt-5.4", "gpt-5.4-mini")
+    Provider.CLAUDE -> listOf("claude-opus-4.6", "claude-sonnet-4.6")
+    Provider.GEMINI -> listOf("gemini-3.8-pro", "gemini-3.8-flash")
+    Provider.ANTIGRAVITY -> listOf("gemini-3.8-flash", "claude-sonnet-4.6")
+    Provider.COPILOT -> listOf("GPT-5", "claude-sonnet-4.6")
+    Provider.GROK -> listOf("grok-4", "cursor-small")
 }

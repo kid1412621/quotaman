@@ -459,6 +459,9 @@ class AndroidQuotaRepository(
         val account = liveGrok() ?: return false
         if (!account.grokBillingLinked && account.connectionMethod != ConnectionMethod.GROK_DASHBOARD) return false
         val fetched = account.reading?.fetchedAt ?: return false
+        if (account.grokBillingDates.any { date ->
+                "profile:tokens" in account.burn[date].orEmpty() && date !in account.modelTokens
+            }) return true
         return account.grokHistoryAt?.let { it < fetched } ?: true
     }
 
@@ -474,7 +477,7 @@ class AndroidQuotaRepository(
         val now = clock.instant()
         val zone = ZoneId.systemDefault()
         var retry = false
-        val days = try {
+        val history = try {
             val session = credential.grokBillingSession
             val token = if (session != null && session.needsRenewal(now)) {
                 // Serialize refresh-token rotation with quota refresh, unlink and account changes.
@@ -508,21 +511,25 @@ class AndroidQuotaRepository(
             }
             val status = when {
                 retry -> TokenReportStatus.UNAVAILABLE
-                days == null -> TokenReportStatus.UNREADABLE
-                days.isEmpty() -> TokenReportStatus.EMPTY
+                history == null -> TokenReportStatus.UNREADABLE
+                history.daily.isEmpty() -> TokenReportStatus.EMPTY
                 else -> TokenReportStatus.RECEIVED
             }
             val today = now.atZone(zone).toLocalDate()
-            val updated = account.withGrokTokens(days.orEmpty(), today).copy(
+            val updated = account.withGrokTokens(
+                history?.daily.orEmpty(),
+                today,
+                history?.models.orEmpty().mapValues { (_, models) -> models.mapValues { it.value.toDouble() } },
+            ).copy(
                 reading = account.reading?.copy(tokenReportStatus = status),
-                grokHistoryAt = if (days == null) previous else now,
-                grokBillingDates = (account.grokBillingDates + days.orEmpty().keys)
+                grokHistoryAt = if (history == null) previous else now,
+                grokBillingDates = (account.grokBillingDates + history?.daily.orEmpty().keys)
                     .filterTo(mutableSetOf()) { it in today.minusDays(90)..today },
             )
             if (!accounts.writeAccount(provider, updated)) return@withContext false
             mutableState.update { it.copy(accounts = it.accounts + (provider to updated)) }
             // A refresh that finished while pages were loading needs its own follow-up.
-            if (days == null) !retry else !needsGrokHistory()
+            if (history == null) !retry else !needsGrokHistory()
         }
     }
 
@@ -542,11 +549,11 @@ class AndroidQuotaRepository(
             Triple(connectionAttempts.getValue(provider), credential, account.pendingCopilotDates(clock.instant()))
         }
         try {
-            copilot.importHistory(credential, dates) { date, values ->
+            copilot.importHistory(credential, dates) { date, values, models ->
                 lock.withLock {
                     if (connectionAttempts[provider] != attempt) return@withLock false
                     val account = liveCopilot() ?: return@withLock false
-                    val updated = account.withCopilotReport(date, values, clock.instant())
+                    val updated = account.withCopilotReport(date, values, clock.instant(), models)
                     if (!accounts.writeAccount(provider, updated)) throw IOException("Could not save daily report")
                     mutableState.update { it.copy(accounts = it.accounts + (provider to updated)) }
                     true

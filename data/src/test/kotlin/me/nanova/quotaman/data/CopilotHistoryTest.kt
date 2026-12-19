@@ -91,17 +91,18 @@ class CopilotHistoryTest {
             }
         }
         try {
-            adapter.importHistory(credential, dates) { date, values ->
-                saved = saved.withCopilotReport(date, values, now)
+            adapter.importHistory(credential, dates) { date, values, models ->
+                saved = saved.withCopilotReport(date, values, now, models)
                 true
             }
             fail("Expected a network interruption")
         } catch (_: IOException) {
             val restored = decodeDailyReports(JSONObject(encodeDailyReports(saved.dailyReports).toString()))
             assertEquals(saved.dailyReports, restored)
-            assertEquals(dates.drop(3), account.copy(dailyReports = restored).pendingCopilotDates(now))
+            assertEquals(dates.drop(3), account.copy(dailyReports = restored, modelTokens = saved.modelTokens).pendingCopilotDates(now))
             assertEquals(mapOf(credits to 5.0, tokens to 20.0, "billed:AI credits" to 2.0,
                 "discounted:AI credits" to 3.0), restored.getValue(today).values)
+            assertEquals(mapOf("Unknown" to 20.0), saved.modelTokens.getValue(today))
         }
     }
 
@@ -138,8 +139,7 @@ class CopilotHistoryTest {
         assertEquals(setOf(today), series.getValue(credits).reportedDates)
         assertEquals(listOf(null, 0.0, 20.0), series.getValue(tokens).values)
         val combined = state.combinedBurn(state.monitoredProviders, today.minusDays(2), today)
-        assertEquals(listOf(null, 0.0, 20.0), combined.first().values)
-        assertEquals(listOf(null, 1.0, 1.0), combined.last().values)
+        assertEquals(listOf(null, 0.0, 20.0), combined.single().values)
         val demo = state.copy(demo = true, samples = mapOf(Provider.COPILOT to saved.reading!!))
         assertTrue(demo.providerBurn(Provider.COPILOT, today, today).single().reportedDates.isEmpty())
     }
@@ -165,8 +165,8 @@ class CopilotHistoryTest {
             }
         }
         var saved = account
-        adapter.importHistory(credential, dates) { date, values ->
-            saved = saved.withCopilotReport(date, values, now)
+        adapter.importHistory(credential, dates) { date, values, models ->
+            saved = saved.withCopilotReport(date, values, now, models)
             true
         }
         assertEquals(91, index)
@@ -225,7 +225,7 @@ class CopilotHistoryTest {
         assertEquals(42.0, result.reading.primary!!.used!!, 0.0)
         assertNull(result.reading.primary!!.capacity)
         var daily: Map<String, Double>? = null
-        adapter.importHistory(credential, listOf(today)) { _, values -> daily = values; true }
+        adapter.importHistory(credential, listOf(today)) { _, values, _ -> daily = values; true }
         assertEquals(mapOf(credits to 42.0), daily)
     }
 
@@ -283,7 +283,7 @@ class CopilotHistoryTest {
             }
         }
         try {
-            adapter.importHistory(credential, listOf(today)) { _, _ -> error("Unexpected save") }
+            adapter.importHistory(credential, listOf(today)) { _, _, _ -> error("Unexpected save") }
             fail("Expected a retryable failure")
         } catch (failure: HttpFailure) {
             assertEquals(503, failure.code)
@@ -305,7 +305,7 @@ class CopilotHistoryTest {
         assertTrue(StoredCredential("test").matchesBurnAccount(Provider.COPILOT, result.credential!!))
         assertTrue(credential.matchesBurnAccount(Provider.COPILOT, StoredCredential("rotated", accountId = "123")))
         assertFalse(credential.matchesBurnAccount(Provider.COPILOT, StoredCredential("other", accountId = "456")))
-        adapter.importHistory(credential, account.pendingCopilotDates(now)) { _, _ -> false }
+        adapter.importHistory(credential, account.pendingCopilotDates(now)) { _, _, _ -> false }
         assertEquals(1, dailyCalls)
     }
 }

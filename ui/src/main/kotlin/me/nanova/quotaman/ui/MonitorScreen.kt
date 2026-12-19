@@ -74,11 +74,13 @@ import java.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 
-private val NAV_DESTINATIONS = listOf("Quota", "Burn", "Accounts", "Widget", "Settings")
+private val NAV_DESTINATIONS = listOf("Quota", "Burn", "Providers", "Widget", "Settings")
 
 sealed interface MonitorLink {
     data class Quota(val provider: Provider) : MonitorLink
-    data class Burn(val provider: Provider?, val metric: String? = null) : MonitorLink
+    data class Burn(val provider: Provider?, val metric: String? = null) : MonitorLink {
+        val models get() = metric == "models"
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -92,6 +94,7 @@ fun MonitorScreen(
     appVersion: String = "0.1.0",
     openApprovalUrl: (String) -> Unit = openUrl,
     pinBurnWidget: (() -> Unit)? = null,
+    pinModelBurnWidget: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
@@ -100,6 +103,9 @@ fun MonitorScreen(
     val snackbars = remember { SnackbarHostState() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var tab by rememberSaveable { mutableStateOf("Quota") }
+    LaunchedEffect(tab) {
+        if (tab == "Accounts") tab = "Providers"
+    }
     var billingDialog by rememberSaveable { mutableStateOf(false) }
     if (billingDialog) {
         GrokBillingDialog(viewModel, openApprovalUrl, state.accounts[Provider.GROK]?.grokBillingLinked == true) {
@@ -253,11 +259,11 @@ fun MonitorScreen(
                     ) { route ->
                         val provider = Provider.entries.firstOrNull { it.name == route }
                         when {
-                            route == "Accounts" -> AccountsScreen(
+                            route == "Providers" -> AccountsScreen(
                                 state, viewModel.access, connecting, viewModel,
                                 openUrl, openApprovalUrl, requestNotifications,
                             )
-                            route == "Widget" -> WidgetSettings(state, now, refreshing, viewModel, pinWidget, pinBurnWidget)
+                            route == "Widget" -> WidgetSettings(state, now, refreshing, viewModel, pinWidget, pinBurnWidget, pinModelBurnWidget)
                             route == "Settings" -> PreferencesScreen(state, viewModel, appVersion)
                             else -> {
                                 val pullState = rememberPullToRefreshState()
@@ -286,7 +292,7 @@ fun MonitorScreen(
                                             BurnScreen(
                                                 state, now.atZone(ZoneId.systemDefault()).toLocalDate(),
                                                 request = burnRequest, onHandled = { burnRequest = null },
-                                                onAccounts = { navigate("Accounts") },
+                                                onAccounts = { navigate("Providers") },
                                                 onGrokBilling = {
                                                     viewModel.clearConnectionFeedback()
                                                     billingDialog = true
@@ -294,7 +300,7 @@ fun MonitorScreen(
                                                 onGrokUsage = { openUrl(viewModel.access.getValue(Provider.GROK).url) },
                                             )
                                         }
-                                        else -> Dashboard(state, now, quotaGrid, viewModel, onDetail = { detail = it }, onAccounts = { navigate("Accounts") })
+                                        else -> Dashboard(state, now, quotaGrid, viewModel, onDetail = { detail = it }, onAccounts = { navigate("Providers") })
                                     }
                                 }
                             }
@@ -342,7 +348,7 @@ private fun Dashboard(
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                SectionTitle("Account limits")
+                SectionTitle("Provider limits")
                 if (providers.size > 1) {
                     TextButton(onClick = { reorder = true }) { Text("Reorder") }
                 }
@@ -368,8 +374,8 @@ internal fun EmptyAccounts(onAccounts: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(MdSpacing.md),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle("Start tracking")
-        Text("Connect an account to see its limits and daily burn, or turn on demo mode in Settings.")
-        Button(onClick = onAccounts, shapes = ButtonDefaults.shapes()) { Text("Manage accounts") }
+        Text("Connect a provider to see its limits and daily burn, or turn on demo mode in Settings.")
+        Button(onClick = onAccounts, shapes = ButtonDefaults.shapes()) { Text("Manage providers") }
     }
 }
 
@@ -393,7 +399,7 @@ private fun Overview(statuses: Collection<QuotaStatus>, demo: Boolean) {
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MdSpacing.xs)) {
                 StatusTag(
-                    label = if (demo) "Demo data" else "Live accounts",
+                    label = if (demo) "Demo data" else "Live providers",
                     background = colors.surface.copy(alpha = 0.9f),
                     foreground = colors.onSurface,
                 )
@@ -403,7 +409,7 @@ private fun Overview(statuses: Collection<QuotaStatus>, demo: Boolean) {
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    if (unknown == 0) "Based on each account’s tightest limit" else "$unknown with stale or unknown limits",
+                    if (unknown == 0) "Based on each provider’s tightest limit" else "$unknown with stale or unknown limits",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (low > 0 || exhausted > 0) {
@@ -765,10 +771,10 @@ private fun QuotaSymbol() {
 
 
 @Composable
-internal fun QuotaIcon(icon: String, describe: Boolean = false) {
+internal fun QuotaIcon(icon: String, modifier: Modifier = Modifier, describe: Boolean = false) {
     val color = LocalContentColor.current
     val accessibility = if (describe) Modifier.semantics { contentDescription = icon } else Modifier
-    Canvas(Modifier.size(24.dp).then(accessibility)) {
+    Canvas(modifier.size(24.dp).then(accessibility)) {
         val s = size.width / 24f
         val stroke = 1.9f * s
         fun line(vararg points: Pair<Int, Int>) {
@@ -795,7 +801,7 @@ internal fun QuotaIcon(icon: String, describe: Boolean = false) {
                     )
                 }
             }
-            "Accounts" -> {
+            "Providers" -> {
                 drawCircle(color, 3.2f * s, Offset(12 * s, 8 * s), style = Stroke(stroke))
                 drawArc(color, 180f, 180f, false, Offset(5 * s, 13 * s), Size(14 * s, 10 * s), style = Stroke(stroke))
             }

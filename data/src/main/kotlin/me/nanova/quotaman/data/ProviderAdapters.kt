@@ -134,7 +134,7 @@ internal class CopilotAdapter(
     override val deviceAuth = GitHubDeviceAuth(clock)
 
     override val access = ProviderAccess(
-        note = "Personal billing reports show AI credits or premium requests. Remaining quota appears when GitHub shares it for this account.",
+        note = "Personal billing reports show AI credits or premium requests. Remaining quota appears when GitHub shares it for this provider.",
         url = "https://github.com/settings/billing",
         methods = listOf(
             ConnectionOption(ConnectionMethod.DEVICE_CODE, "Approve Quotaman with your GitHub account."),
@@ -236,7 +236,7 @@ internal class CopilotAdapter(
     suspend fun importHistory(
         credential: StoredCredential,
         dates: List<LocalDate>,
-        save: suspend (LocalDate, Map<String, Double>) -> Boolean,
+        save: suspend (LocalDate, Map<String, Double>, Map<String, Double>) -> Boolean,
     ) {
         if (dates.isEmpty()) return
         val login = user(credential).first
@@ -246,22 +246,26 @@ internal class CopilotAdapter(
             currentCoroutineContext().ensureActive()
             val path = reportPath(login, YearMonth.from(date)) + "&day=${date.dayOfMonth}"
             // An invalid day stays pending. HTTP failures still stop the batch.
-            val values = try {
+            val loaded = try {
                 val report = get(path, credential.accessToken)
                 val daily = copilotDailyValues(report, date)
-                if (!daily.isNullOrEmpty() || report.getJSONArray("usageItems").length() > 0) daily else {
+                val models = copilotDailyModels(report, date).orEmpty()
+                if (!daily.isNullOrEmpty() || report.getJSONArray("usageItems").length() > 0) daily to models else {
                     val month = YearMonth.from(date)
                     if (month !in fallbacks) fallbacks[month] = fallbackReport(login, month, credential.accessToken)?.first
                     val endpoint = fallbacks[month]
-                    if (endpoint == null) daily else {
+                    if (endpoint == null) daily to models else {
                         val alternate = reportPath(login, month, endpoint) + "&day=${date.dayOfMonth}"
-                        copilotDailyValues(get(alternate, credential.accessToken), date)
+                        val fallback = get(alternate, credential.accessToken)
+                        copilotDailyValues(fallback, date) to copilotDailyModels(fallback, date).orEmpty()
                     }
                 }
             } catch (_: JSONException) {
                 null
             } ?: continue
-            if (!save(date, values)) return
+            val (values, models) = loaded
+            if (values == null) continue
+            if (!save(date, values, models)) return
         }
     }
 }
@@ -300,6 +304,29 @@ internal fun copilotDailyValues(report: JSONObject, date: LocalDate): Map<String
     // Don't cache unrecognized rows as a successfully imported empty day.
     if (counters.isEmpty() && report.getJSONArray("usageItems").length() > 0) return null
     return counters.mapKeys { it.key.window.burnKey }
+}
+
+internal fun copilotDailyModels(report: JSONObject, date: LocalDate): Map<String, Double>? {
+    val period = report.optJSONObject("timePeriod") ?: return null
+    if (period.optInt("year") != date.year || period.optInt("month") != date.monthValue ||
+        period.optInt("day") != date.dayOfMonth
+    ) return null
+    val usage = report.getJSONArray("usageItems")
+    val totals = mutableMapOf<String, Double>()
+    for (index in 0 until usage.length()) {
+        val row = usage.getJSONObject(index)
+        val product = row.optString("product").trim().lowercase().removePrefix("github ")
+        if (!product.startsWith("copilot") && !row.optString("sku").trim().startsWith("Copilot ", ignoreCase = true)) continue
+        val unit = row.optString("unitType").lowercase().replace(creditSeparators, "")
+        if (unit !in creditUnits) continue
+        val input = row.optDouble("tokenInput").takeIf { it.isFinite() && it >= 0 } ?: continue
+        val output = row.optDouble("tokenOutput").takeIf { it.isFinite() && it >= 0 } ?: continue
+        val tokens = input + output
+        if (!tokens.isFinite()) return null
+        val model = row.optString("model").trim().ifBlank { "Unknown" }.take(80)
+        totals[model] = (totals[model] ?: 0.0) + tokens
+    }
+    return totals
 }
 
 private fun copilotCounters(report: JSONObject): Map<CopilotMetric, Double> {

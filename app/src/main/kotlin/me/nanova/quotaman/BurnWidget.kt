@@ -89,20 +89,26 @@ private fun BurnContent(state: MonitorState, prefs: Preferences) {
 
     val today = LocalDate.now()
     val start = layout.startDate(today)
+    val overall = if (providers.size > 1) state.combinedBurn(providers, start, today) else emptyList()
     val choices = buildList {
-        if (providers.size > 1) add(OVERALL_BURN)
+        if (overall.isNotEmpty()) add(OVERALL_BURN)
         addAll(providers.map { it.name })
     }
     val selected = prefs[providerKey]?.takeIf { it in choices } ?: choices.first()
     val provider = providers.find { it.name == selected }
-    val windows = if (provider == null) state.combinedBurn(providers, start, today)
+    val windows = if (provider == null) overall
         else state.calendarSeries(provider, start, today)
+    if (windows.isEmpty()) {
+        Box(root.clickable(actionStartActivity(Intent(context, MainActivity::class.java))), contentAlignment = Alignment.Center) {
+            Text("No token totals to show", style = TextStyle(color = colors.onSurface))
+        }
+        return
+    }
     val window = windows.selectedBurnSeries(prefs[windowKey])
     val amount = window.values.last()?.let {
         val value = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(it)
         when (window.unit) {
             "%" -> "$value pp"
-            "providers" -> "$value active"
             else -> "$value ${window.unit}"
         }
     } ?: when {

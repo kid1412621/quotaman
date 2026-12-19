@@ -125,6 +125,7 @@ data class Account(
     val grokHistoryAt: Instant? = null,
     val grokBillingLinked: Boolean = false,
     val grokBillingDates: Set<LocalDate> = emptySet(),
+    val modelTokens: ModelTokenHistory = emptyMap(),
 )
 
 enum class ConnectionMethod(val title: String, val description: String, val preference: Int) {

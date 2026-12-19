@@ -195,11 +195,11 @@ internal fun AccountsScreen(
         }
     }
     SettingsList {
-        item { SectionTitle("Accounts") }
+        item { SectionTitle("Providers") }
         if (state.demo) {
             item {
                 Text(
-                    "Quota and Burn show demo data. Accounts shows your real connections. Connecting an account turns off demo mode.",
+                    "Quota and Burn show demo data. Providers shows your real connections. Connecting a provider turns off demo mode.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -212,7 +212,7 @@ internal fun AccountsScreen(
             val account = state.accounts[provider]
             val providerAccess = access.getValue(provider)
             if (index == saved.size && saved.isNotEmpty()) {
-                Text("Add an account", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = MdSpacing.xs))
+                Text("Add a provider", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = MdSpacing.xs))
             }
             SettingsCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -250,7 +250,7 @@ internal fun AccountsScreen(
                             AlertChannel.RESET -> if (state.settings.resetReminderOnlyWhenLow) {
                                 "Notify at the estimated reset time only when this window is at ${state.settings.lowQuotaThresholdPercent}% remaining or less."
                             } else {
-                                "Notify me at the estimated reset time for this account’s quota windows."
+                                "Notify me at the estimated reset time for this provider’s quota windows."
                             }
                         }
                         Toggle(channel.label, description, checked) { enabled ->
@@ -521,6 +521,7 @@ internal fun AccountsScreen(
 internal fun WidgetSettings(
     state: MonitorState, now: Instant, refreshing: Boolean, model: MonitorViewModel, pinWidget: (() -> Unit)?,
     pinBurnWidget: (() -> Unit)?,
+    pinModelBurnWidget: (() -> Unit)? = null,
 ) {
     var reorder by rememberSaveable { mutableStateOf(false) }
     val settings = state.settings
@@ -540,11 +541,22 @@ internal fun WidgetSettings(
         item {
             SettingsCard {
                 Text("Daily burn", style = MaterialTheme.typography.titleLarge)
-                Text("With multiple accounts enabled, tap the name to switch accounts or see Overall. Tap the metric to change it or the chart to open Burn.")
+                Text("With multiple providers enabled, tap the name to switch providers or see Overall. Tap the metric to change it or the chart to open Burn.")
                 if (pinBurnWidget != null) {
                     FilledTonalButton(onClick = pinBurnWidget, shapes = ButtonDefaults.shapes()) { Text("Add daily burn widget") }
                 } else {
                     Text("Choose Quotaman (Daily burn) in your widget picker.")
+                }
+            }
+        }
+        item {
+            SettingsCard {
+                Text("Model burn", style = MaterialTheme.typography.titleLarge)
+                Text("Shows ranked token bars by model for the latest day with a model split. Tap the widget to open Burn.")
+                if (pinModelBurnWidget != null) {
+                    FilledTonalButton(onClick = pinModelBurnWidget, shapes = ButtonDefaults.shapes()) { Text("Add model burn widget") }
+                } else {
+                    Text("Choose Quotaman (Model burn) in your widget picker.")
                 }
             }
         }
@@ -896,7 +908,7 @@ internal fun PreviewWindowToggles(state: MonitorState, model: MonitorViewModel, 
     val selected = state.previews(provider, widget).map { it.id }.toSet()
     Text(if (widget) "Widget windows" else "Show on Quota", style = MaterialTheme.typography.titleMedium)
     Text(
-        if (widget) "Choose at least one window." else "Choose at least one window. Hiding a limit won’t change account status.",
+        if (widget) "Choose at least one window." else "Choose at least one window. Hiding a limit won’t change provider status.",
         style = MaterialTheme.typography.bodySmall,
     )
     allowances.forEach { allowance ->

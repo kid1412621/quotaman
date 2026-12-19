@@ -114,8 +114,7 @@ class GrokHistoryTest {
         assertEquals(setOf(yesterday, day), series.first().reportedDates)
         assertEquals(5.0, series.last().values.first()!!, 0.0)
         val overall = state.combinedBurn(listOf(Provider.GROK), yesterday, day)
-        assertEquals(listOf(32.0, 7.0), overall.first().values)
-        assertEquals(listOf(1.0, 1.0), overall.last().values)
+        assertEquals(listOf(32.0, 7.0), overall.single().values)
     }
 
     private fun billingIds(type: String?, principal: String, camelCase: Boolean = false): Set<String> {

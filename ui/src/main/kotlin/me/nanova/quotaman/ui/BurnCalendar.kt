@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -20,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -54,13 +56,30 @@ internal fun BurnScreen(
     val showOverall = providers.size > 1
     var metrics by rememberSaveable(state.demo) { mutableStateOf(mapOf<Provider?, String>()) }
     var selectedDay by rememberSaveable(state.demo, today) { mutableLongStateOf(today.toEpochDay()) }
+    var overallOpen by rememberSaveable { mutableStateOf(true) }
+    var providersOpen by rememberSaveable { mutableStateOf(true) }
+    var modelsOpen by rememberSaveable { mutableStateOf(true) }
+    var collapsedProviders by rememberSaveable { mutableStateOf(listOf<String>()) }
     LaunchedEffect(request) {
         if (request == null) return@LaunchedEffect
-        request.metric?.let { metrics = metrics + (request.provider to it) }
+        request.metric?.takeUnless { request.models }?.let { metrics = metrics + (request.provider to it) }
         if (request.provider != null || request.metric != null) selectedDay = today.toEpochDay()
+        if (request.models) modelsOpen = true
+        if (request.provider != null) {
+            providersOpen = true
+            collapsedProviders = collapsedProviders - request.provider.name
+        } else if (!request.models) overallOpen = true
+        val showProviderCards = !showOverall || providersOpen || request.provider != null
         val index = providers.indexOf(request.provider)
-        // The overview and the account heading each span a full row.
-        grid.requestScrollToItem(if (showOverall && index >= 0) index + 2 else 0)
+        val modelIndex = (if (showOverall) 2 else 0) + if (showProviderCards) providers.size else 0
+        grid.requestScrollToItem(
+            when {
+                request.models -> modelIndex
+                showOverall && index >= 0 -> 2 + index
+                index >= 0 -> index
+                else -> 0
+            },
+        )
         onHandled()
     }
     if (providers.isEmpty()) {
@@ -69,7 +88,7 @@ internal fun BurnScreen(
     }
     val start = today.minusDays(84L + today.dayOfWeek.value - 1)
     val position = (selectedDay.coerceIn(start.toEpochDay(), today.toEpochDay()) - start.toEpochDay()).toInt()
-    val calendar: @Composable (Provider?) -> Unit = { provider ->
+    val calendar: @Composable (Provider?, Boolean, () -> Unit) -> Unit = { provider, expanded, onToggle ->
         val windows = remember(state, provider, today) {
             if (provider == null) state.combinedBurn(providers, start, today)
             else state.calendarSeries(provider, start, today)
@@ -81,8 +100,10 @@ internal fun BurnScreen(
             onGrokBilling = onGrokBilling,
             onSelect = { selectedDay = start.toEpochDay() + it },
             metric = metrics[provider], onMetric = { metrics = metrics + (provider to it) },
+            expanded = expanded, onToggle = onToggle,
         )
     }
+    val visibleProviders = if (!showOverall || providersOpen) providers else emptyList()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(324.dp),
         state = grid,
@@ -91,15 +112,45 @@ internal fun BurnScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (showOverall) {
-            item(key = "overall", span = { GridItemSpan(maxLineSpan) }) { calendar(null) }
-            item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("By account") }
+            item(key = "overall", span = { GridItemSpan(maxLineSpan) }) {
+                calendar(null, overallOpen) { overallOpen = !overallOpen }
+            }
+            item(key = "providers", span = { GridItemSpan(maxLineSpan) }) {
+                CollapseHeading("By provider", providersOpen) { providersOpen = !providersOpen }
+            }
         }
-        items(providers, key = { it.name }) { calendar(it) }
+        items(visibleProviders, key = { it.name }) { provider ->
+            calendar(provider, provider.name !in collapsedProviders) {
+                collapsedProviders = if (provider.name in collapsedProviders) collapsedProviders - provider.name
+                else collapsedProviders + provider.name
+            }
+        }
+        item(key = "models", span = { GridItemSpan(maxLineSpan) }) {
+            ModelBurnSection(
+                state, providers, start, today,
+                LocalDate.ofEpochDay(selectedDay.coerceIn(start.toEpochDay(), today.toEpochDay())),
+                expanded = modelsOpen, onToggle = { modelsOpen = !modelsOpen },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CollapseHeading(title: String, expanded: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onToggle).semantics {
+            heading()
+            stateDescription = if (expanded) "Expanded" else "Collapsed"
+        },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+        QuotaIcon("Expand", Modifier.rotate(if (expanded) 180f else 0f))
     }
 }
 
 private fun shortMetric(label: String) = when (label) {
-    "Active providers" -> "Activity"
     "5-hour window" -> "5h"
     "Weekly limit" -> "Weekly"
     else -> label
@@ -149,19 +200,30 @@ private fun BurnCalendar(
     onSelect: (Int) -> Unit,
     metric: String?,
     onMetric: (String) -> Unit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val feedback = LocalHapticFeedback.current
     SettingsCard(containerColor = if (provider == null) colors.primaryContainer else colors.surfaceContainerLow) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs)) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onToggle).semantics {
+                heading()
+                stateDescription = if (expanded) "Expanded" else "Collapsed"
+            },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+        ) {
             if (provider == null) {
-                Text("Overall", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                Text("Overall", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
             } else {
                 ProviderMark(provider)
-                ProviderName(provider, Modifier.weight(1f).semantics { heading() })
+                ProviderName(provider, Modifier.weight(1f))
             }
             if (demo) StatusTag("Demo", colors.secondaryContainer, colors.onSecondaryContainer)
+            QuotaIcon("Expand", Modifier.rotate(if (expanded) 180f else 0f))
         }
+        if (!expanded) return@SettingsCard
         val dashboard = account?.connectionMethod == ConnectionMethod.GROK_DASHBOARD
         if (provider == Provider.GROK) {
             if (!demo && account != null) {
@@ -196,14 +258,14 @@ private fun BurnCalendar(
         }
         if (windows.isEmpty()) {
             Text(when (provider) {
-                null -> "No accounts report measurable usage yet."
+                null -> "No providers report token totals yet."
                 Provider.COPILOT -> when {
                     account?.reading?.subscriptionPlan.equals("Free", ignoreCase = true) ->
                         "Copilot Free has no daily billing history. Refresh Copilot to start tracking quota changes on this device."
                     account?.dailyReports.isNullOrEmpty() -> "Checking GitHub for daily usage reports."
-                    else -> "GitHub hasn’t reported daily usage for this account."
+                    else -> "GitHub hasn’t reported daily usage for this provider."
                 }
-                else -> "No usage counter available for this account yet."
+                else -> "No usage counter available for this provider yet."
             })
             return@SettingsCard
         }
@@ -213,7 +275,7 @@ private fun BurnCalendar(
         if (windows.size == 1 && !daily) {
             Text(window.label, style = MaterialTheme.typography.titleSmall)
         } else if (windows.size > 1) {
-            val chips = windows.sortedByDescending { it.unit == "providers" }
+            val chips = windows
             val row = rememberLazyListState()
             val selectedIndex = chips.indexOf(window)
             LaunchedEffect(selectedIndex, window.key) {
@@ -266,11 +328,10 @@ private fun BurnCalendar(
                 "No Codex token count for this date. The calendar shows reported tokens only."
             !demo && window.unit == "%" && date == today && window.values[position] == null ->
                 "No comparable refreshes yet today. A limit reset or a gap between readings can interrupt tracking."
-            provider == null && window.unit == "tokens" && window.values[position] == null ->
-                "No account has a token count for this date. Activity also includes quota changes."
-            provider == null && window.unit == "tokens" -> "Only accounts that report tokens are included."
-            provider == null -> "Each account with observed usage counts once per day."
-            demo -> "Sample activity. Select a day to compare accounts."
+            provider == null && window.values[position] == null ->
+                "No provider has a token count for this date."
+            provider == null -> "Only providers that report tokens are included."
+            demo -> "Sample activity. Select a day to compare providers."
             provider == Provider.COPILOT -> copilotBurnNote(
                 account?.reading?.subscriptionPlan, date in window.reportedDates, window.values[position], date == today,
             )
@@ -314,7 +375,6 @@ private fun ColumnScope.BurnChart(
     val date = start.plusDays(position.toLong()).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
     val summary = values[position]?.let { value ->
         val unit = when (window.unit) {
-            "providers" -> "active accounts"
             "%" -> "percentage points"
             else -> window.unit
         }
@@ -361,7 +421,7 @@ private fun ColumnScope.BurnChart(
     }
     Canvas(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 468.dp).fillMaxWidth().aspectRatio(13f / 7)
         .semantics {
-            contentDescription = "Daily burn, ${provider?.label ?: "All accounts"}, ${window.label}"
+            contentDescription = "Daily burn, ${provider?.label ?: "All providers"}, ${window.label}"
             stateDescription = description
             progressBarRangeInfo = ProgressBarRangeInfo(position.toFloat(), 0f..last.toFloat(), last - 1)
             setProgress { select(kotlin.math.round(it).toInt()) }
@@ -439,9 +499,7 @@ private fun ColumnScope.BurnChart(
                 ProviderName(source, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                 Text(when {
                     value == null -> "No reading"
-                    window.unit == "tokens" -> number(value)
-                    value > 0 -> "Active"
-                    else -> "No change"
+                    else -> number(value)
                 }, style = MaterialTheme.typography.labelLarge)
             }
         }

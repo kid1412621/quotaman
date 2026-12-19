@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Quotaman 0.2.23 (38) simplifies Codex in Burn and the daily widget. When token history is available, both show a single daily token chart. Grok Build no longer shows past billing periods. Current quota, reset times and Billing V2 daily tokens remain available. ($GITHUB_SHA)" \
+            --release-notes "Quotaman 0.2.24 (39) renames Accounts to Providers, drops Overall Activity, and adds Burn model bars plus a Model burn widget. Overall, provider and model sections collapse from their headings. Grok Build and Copilot keep model names from billing rows when those reports include them. ($GITHUB_SHA)" \
             --non-interactive

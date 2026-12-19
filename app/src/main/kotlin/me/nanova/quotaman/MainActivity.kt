@@ -100,6 +100,9 @@ class MainActivity : ComponentActivity() {
                     pinBurnWidget = if (widgetManager.isRequestPinAppWidgetSupported) {
                         { widgetManager.requestPinAppWidget(ComponentName(this, BurnWidgetReceiver::class.java), null, null) }
                     } else null,
+                    pinModelBurnWidget = if (widgetManager.isRequestPinAppWidgetSupported) {
+                        { widgetManager.requestPinAppWidget(ComponentName(this, ModelBurnWidgetReceiver::class.java), null, null) }
+                    } else null,
                     openUrl = ::openUrl,
                     appVersion = BuildConfig.VERSION_NAME,
                     openApprovalUrl = ::openApprovalUrl,

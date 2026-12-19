@@ -96,7 +96,8 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             grokBillingLinked = data.optBoolean("grok_billing_linked"),
             grokBillingDates = data.optJSONArray("grok_v2_dates")?.let { dates ->
                 (0 until dates.length()).map { LocalDate.ofEpochDay(dates.getLong(it)) }.toSet()
-            }.orEmpty())
+            }.orEmpty(),
+            modelTokens = decodeBurn(data.optJSONObject("model_tokens")))
     } catch (_: Exception) {
         Account(if (hasCredential) AccountStatus.METRICS_UNAVAILABLE else AccountStatus.SIGN_IN_EXPIRED)
     }
@@ -124,6 +125,7 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             .put("grok_v2_at", account.grokHistoryAt?.toEpochMilli())
             .put("grok_billing_linked", account.grokBillingLinked)
             .put("grok_v2_dates", JSONArray(account.grokBillingDates.map(LocalDate::toEpochDay)))
+            .put("model_tokens", encodeBurn(account.modelTokens))
         val accountKey = "account_${provider.name}"
         if (encryptedToken == null) {
             val previousAccount = preferences.getString(accountKey, null)
