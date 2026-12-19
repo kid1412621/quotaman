@@ -3,6 +3,7 @@ package me.nanova.quotaman.domain
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -25,6 +26,16 @@ class RefreshQuotasTest {
         }
         RefreshQuotas(repository, clock).invoke(force = true)
         assertEquals(listOf(Provider.CODEX), refreshed)
+        assertEquals(AccountStatus.REFRESH_FAILED, repository.state.value.accounts.getValue(Provider.GROK).status)
+        assertTrue(repository.state.value.allowanceIsStale(Provider.GROK, now))
+    }
+
+    @Test fun cancellationIsNotStoredAsRefreshFailure() = runBlocking {
+        val repository = repository(mapOf(
+            Provider.GROK to Account(AccountStatus.CONNECTED, Reading(emptyList(), now)),
+        )) { throw CancellationException("stopped") }
+        RefreshQuotas(repository, clock).invoke(force = true)
+        assertEquals(AccountStatus.CONNECTED, repository.state.value.accounts.getValue(Provider.GROK).status)
     }
 
     @Test fun automaticRefreshSkipsExpiredSignIn() = runBlocking {
@@ -70,6 +81,13 @@ class RefreshQuotasTest {
             BrowserConnectResult.Failure.UNAVAILABLE
         override suspend fun cancelBrowserSignIn(startedBefore: Long) = Unit
         override suspend fun refresh(provider: Provider) = onRefresh(provider)
+        override suspend fun markRefreshFailed(provider: Provider) {
+            val current = state.value
+            val account = current.accounts[provider] ?: return
+            state.value = current.copy(
+                accounts = current.accounts + (provider to account.copy(status = AccountStatus.REFRESH_FAILED)),
+            )
+        }
         override suspend fun importGrokHistory(documentUri: String) = GrokImportResult.AccountUnavailable
         override suspend fun forgetGrokCsvLink() = Unit
         override suspend fun disconnect(provider: Provider) = Unit

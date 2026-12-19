@@ -317,6 +317,14 @@ class AndroidQuotaRepository(
             }
         }
 
+    override suspend fun markRefreshFailed(provider: Provider) = withContext(Dispatchers.IO) {
+        locks.getValue(provider).withLock {
+            val previous = state.value.accounts[provider] ?: return@withLock
+            if (previous.status == AccountStatus.REFRESH_FAILED) return@withLock
+            rememberRefreshFailure(provider, previous)
+        }
+    }
+
     override suspend fun refresh(provider: Provider): Unit = withContext(Dispatchers.IO) {
         locks.getValue(provider).withLock {
             val previous = state.value.accounts[provider] ?: return@withLock
@@ -332,9 +340,10 @@ class AndroidQuotaRepository(
                 rememberRefreshFailure(provider, previous)
                 return@withLock
             }
+            val baseline = previous.scopedToCredential(provider, credential, replacement)
             val account = when (result) {
-                is FetchResult.Success -> previous.applyReading(provider, result)
-                is FetchResult.Failed -> previous.copy(status = result.status)
+                is FetchResult.Success -> baseline.applyReading(provider, result)
+                is FetchResult.Failed -> baseline.copy(status = result.status)
             }
             if (accounts.writeAccount(provider, account, encrypted)) {
                 mutableState.update { it.copy(accounts = it.accounts + (provider to account)) }

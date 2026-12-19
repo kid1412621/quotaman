@@ -1,5 +1,6 @@
 package me.nanova.quotaman.data
 
+import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
 import me.nanova.quotaman.domain.ConnectionMethod
@@ -43,6 +44,31 @@ internal fun StoredCredential.matchesBurnAccount(provider: Provider, other: Stor
     val previous = subject(accessToken) ?: return false
     return previous == subject(other.accessToken)
 }
+
+// Cookie rotation alone is not an identity change. A known workspace or user
+// that differs must not keep the previous account's quota or burn history.
+internal fun StoredCredential.changesBurnAccount(provider: Provider, other: StoredCredential): Boolean {
+    if (accountId != null && other.accountId != null && accountId != other.accountId) return true
+    if (provider != Provider.CODEX && provider != Provider.GROK) return false
+    val previous = accessToken.jwtSubject() ?: return false
+    val next = other.accessToken.jwtSubject() ?: return false
+    return previous != next
+}
+
+internal fun Account.scopedToCredential(
+    provider: Provider,
+    stored: StoredCredential?,
+    replacement: StoredCredential?,
+): Account = if (stored != null && replacement != null && stored.changesBurnAccount(provider, replacement)) {
+    Account(status, connectionMethod = connectionMethod)
+} else {
+    this
+}
+
+private fun String.jwtSubject(): String? = runCatching {
+    val payload = java.util.Base64.getUrlDecoder().decode(split('.')[1])
+    (JSONObject(payload.toString(Charsets.UTF_8)).opt("sub") as? String)?.takeIf { it.isNotBlank() }
+}.getOrNull()
 
 internal sealed interface FetchResult {
     data class Success(
