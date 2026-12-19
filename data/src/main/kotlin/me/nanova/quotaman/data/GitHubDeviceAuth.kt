@@ -124,6 +124,12 @@ internal class GitHubDeviceAuth(private val clock: Clock) : DeviceAuth {
 internal fun githubAuthorizationJson(response: Response): JSONObject {
     if (response.status == 429 || response.status >= 500) throw TransientHttpException(response.status)
     val parsed = runCatching { response.json }.getOrNull()
-    if (response.status in 200..299) return parsed ?: throw JSONException("Unreadable GitHub authorization response")
-    return parsed ?: JSONObject().put("error", "http_${response.status}")
+    // RFC 6749 §5.1 issues a token only with HTTP 200. Another status is an error
+    // even when the body includes access_token.
+    if (response.status == 200) return parsed ?: throw JSONException("Unreadable GitHub authorization response")
+    val body = parsed ?: JSONObject()
+    body.remove("access_token")
+    body.remove("refresh_token")
+    if (body.optString("error").isBlank()) body.put("error", "http_${response.status}")
+    return body
 }

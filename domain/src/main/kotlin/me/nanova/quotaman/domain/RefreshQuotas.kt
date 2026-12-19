@@ -23,6 +23,13 @@ class RefreshQuotas(private val repository: QuotaRepository, private val clock: 
                             throw cancelled
                         } catch (_: Exception) {
                             // One provider must not cancel the others or skip publishing.
+                            // Cancellation still propagates; any other failure is recorded.
+                            try {
+                                repository.markRefreshFailed(provider)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                            }
                         }
                     }
                 }

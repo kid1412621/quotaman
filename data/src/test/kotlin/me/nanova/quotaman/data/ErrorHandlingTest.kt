@@ -8,9 +8,13 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
+import java.time.LocalDate
+import java.util.Base64
 import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
+import me.nanova.quotaman.domain.ConnectionMethod
 import me.nanova.quotaman.domain.Provider
+import me.nanova.quotaman.domain.Reading
 import me.nanova.quotaman.domain.BrowserCallback
 import me.nanova.quotaman.domain.BrowserConnectResult
 import org.json.JSONObject
@@ -67,6 +71,48 @@ class ErrorHandlingTest {
         assertTrue(rateLimit is TransientHttpException)
         assertEquals(429, (rateLimit as TransientHttpException).code)
         assertEquals("token", githubAuthorizationJson(Response(200, """{"access_token":"token"}""")).getString("access_token"))
+        val leaked = githubAuthorizationJson(Response(400, """{"access_token":"stolen","refresh_token":"ghr_stolen"}"""))
+        assertEquals("http_400", leaked.getString("error"))
+        assertFalse(leaked.has("access_token"))
+        assertFalse(leaked.has("refresh_token"))
+        val deniedWithToken = githubAuthorizationJson(Response(401, """{"error":"access_denied","access_token":"stolen"}"""))
+        assertEquals("access_denied", deniedWithToken.getString("error"))
+        assertFalse(deniedWithToken.has("access_token"))
+    }
+
+    @Test fun workspaceChangeDropsCachedQuotaWhenTheNewCredentialIsKept() {
+        val stored = StoredCredential(
+            codexToken("user-a", "workspace-a"),
+            accountId = "workspace-a",
+            sessionCookie = "__Secure-next-auth.session-token=old",
+        )
+        val replacement = StoredCredential(
+            codexToken("user-a", "workspace-b"),
+            accountId = "workspace-b",
+            sessionCookie = "__Secure-next-auth.session-token=rotated",
+        )
+        val account = Account(
+            AccountStatus.CONNECTED,
+            Reading(emptyList(), clock.instant()),
+            ConnectionMethod.WEB_SESSION,
+            burn = mapOf(LocalDate.parse("2026-12-16") to mapOf("codex/primary:%" to 4.0)),
+        )
+        val failed = FetchResult.Failed(AccountStatus.REFRESH_FAILED, replacement)
+        val scoped = account.scopedToCredential(Provider.CODEX, stored, failed.credential)
+        assertNull(scoped.reading)
+        assertTrue(scoped.burn.isEmpty())
+        assertEquals(AccountStatus.CONNECTED, scoped.status)
+        assertEquals(ConnectionMethod.WEB_SESSION, scoped.connectionMethod)
+        val rotatedCookie = StoredCredential(
+            stored.accessToken,
+            accountId = "workspace-a",
+            sessionCookie = "__Secure-next-auth.session-token=rotated",
+        )
+        assertFalse(stored.changesBurnAccount(Provider.CODEX, rotatedCookie))
+        assertEquals(account, account.scopedToCredential(Provider.CODEX, stored, rotatedCookie))
+        val otherUser = StoredCredential(codexToken("user-b", "workspace-a"), accountId = "workspace-a")
+        assertTrue(stored.changesBurnAccount(Provider.CODEX, otherUser))
+        assertNull(account.scopedToCredential(Provider.CODEX, stored, otherUser).reading)
     }
 
     @Test fun corruptAccountJsonKeepsTheProviderVisible() {
@@ -131,6 +177,14 @@ class ErrorHandlingTest {
             loopback.close()
             waiter.join(1_000)
         }
+    }
+
+    private fun codexToken(subject: String, workspace: String): String {
+        val claims = JSONObject()
+            .put("sub", subject)
+            .put("https://api.openai.com/auth", JSONObject().put("chatgpt_account_id", workspace))
+        val payload = Base64.getUrlEncoder().withoutPadding().encodeToString(claims.toString().toByteArray())
+        return "header.$payload.sig"
     }
 
     private fun sessionCredential() = StoredCredential(

@@ -365,6 +365,7 @@ interface QuotaRepository {
     ): BrowserConnectResult
     suspend fun cancelBrowserSignIn(startedBefore: Long)
     suspend fun refresh(provider: Provider)
+    suspend fun markRefreshFailed(provider: Provider)
     suspend fun importGrokHistory(documentUri: String): GrokImportResult
     suspend fun forgetGrokCsvLink()
     suspend fun disconnect(provider: Provider)

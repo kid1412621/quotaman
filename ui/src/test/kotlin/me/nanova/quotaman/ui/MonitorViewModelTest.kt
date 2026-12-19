@@ -92,6 +92,7 @@ class MonitorViewModelTest {
                 BrowserConnectResult.Failure.UNAVAILABLE
             override suspend fun cancelBrowserSignIn(startedBefore: Long) = Unit
             override suspend fun refresh(provider: Provider) = Unit
+            override suspend fun markRefreshFailed(provider: Provider) = Unit
             override suspend fun importGrokHistory(documentUri: String) = GrokImportResult.AccountUnavailable
             override suspend fun forgetGrokCsvLink() = Unit
             override suspend fun disconnect(provider: Provider) = Unit
