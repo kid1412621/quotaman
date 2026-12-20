@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Quotaman 0.2.26 (41) adds daily Codex model activity in Burn. Select a day to see each model’s share of allowance use and reported turns. Token totals stay under All models. Burn headers now respond across the full width with haptic feedback, and model rows show provider icons. ($GITHUB_SHA)" \
+            --release-notes "Quotaman 0.2.27 (42) ranks Codex models alongside other providers in Burn and the model widget. The ≈ symbol marks token estimates based on each model’s daily share of turns. Days without a breakdown stay under All models. By provider now groups calendars in one panel. The widget total includes models beyond the visible rows. ($GITHUB_SHA)" \
             --non-interactive

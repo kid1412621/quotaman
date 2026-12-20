@@ -2,11 +2,26 @@ package me.nanova.quotaman.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
+import me.nanova.quotaman.domain.Provider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BurnCalendarTest {
+    @Test fun burnLinksTargetRowsAcrossWidthsAndWhenProvidersAreCollapsed() {
+        val providers = listOf(Provider.CODEX, Provider.ANTIGRAVITY, Provider.COPILOT, Provider.GROK)
+        val models = MonitorLink.Burn(null, "models")
+        val grok = MonitorLink.Burn(Provider.GROK)
+        assertEquals(5, burnTargetIndex(grok, providers.chunked(1), true))
+        assertEquals(3, burnTargetIndex(grok, providers.chunked(2), true))
+        assertEquals(2, burnTargetIndex(grok, providers.chunked(4), true))
+        assertEquals(6, burnTargetIndex(models, providers.chunked(1), true))
+        assertEquals(4, burnTargetIndex(models, providers.chunked(2), true))
+        assertEquals(2, burnTargetIndex(models, providers.chunked(2), false))
+        assertEquals(1, burnTargetIndex(models, listOf(listOf(Provider.CODEX)), false))
+        assertEquals(0, burnTargetIndex(MonitorLink.Burn(null), providers.chunked(2), true))
+    }
+
     private val grid = IntSize(390, 210)
 
     @Test fun daysRunDownEachWeekThenAcross() {

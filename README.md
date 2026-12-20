@@ -10,13 +10,15 @@ Quotaman helps you decide which AI coding tool to use next. It opens in demo mod
 
 Starting with 0.2.0, Quotaman installs separately from AI Quota Monitor. Connect your providers again and add new widgets. Existing data stays in the previous app.
 
-In **Burn**, tap a section heading to collapse or expand **Overall**, **By provider**, each provider calendar, or **By model**. Tap a chip above each provider’s calendar to switch metrics. Tap a day or use the arrows to compare the same date across providers. Each 13-week calendar runs Monday to Sunday in each column. An outline means there is no reading for that metric. A filled neutral square means zero observed change. The strongest color marks the highest range for that window.
+In **Burn**, tap a section heading to collapse or expand **Overall**, **By provider**, or **By model**. With multiple providers, **By provider** groups their calendars in one panel. Tap an individual row to open its calendar. Closing the group preserves which rows were open. Tap a chip above each provider’s calendar to switch metrics. Tap a day or use the arrows to compare the same date across providers. Each 13-week calendar runs Monday to Sunday in each column. An outline means there is no reading for that metric. A filled neutral square means zero observed change. The strongest color marks the highest range for that window.
 
 For Codex and Grok Build, the calendar shows **Daily tokens** whenever there are token reports in the visible range. Missing days stay blank. **Latest tokens** jumps to the most recent reported day. If no tokens have been reported in that range, the calendar can show daily quota changes in percentage points.
 
 With multiple providers, **Burn** opens with **Overall** above the individual calendars. Tap **Burn** again to return to the top. **Overall** adds available token counts once per provider per day. Providers that report only credits or percentages stay on their own calendars. **Show breakdown** lists contributing providers and flags missing readings.
 
-**By model** ranks token totals with a bar chart across the same Burn history range. Grok Build Billing V2 and Copilot daily reports can include a model on each usage row. Codex currently reports a daily total without a model split, so those tokens appear as **All models**. Claude, Gemini and Antigravity currently report quota windows.
+**By model** ranks token totals across the Burn history range. Grok Build Billing V2 and Copilot daily reports can include a model on each usage row. Claude, Gemini and Antigravity currently report quota windows.
+
+**Codex** models appear in the same ranking. **≈** marks token estimates. Quotaman divides each day’s profile total in proportion to the reported turns by model, then adds those estimates across the range. A model with 3 of 4 turns on a 1,000-token day gets an estimated 750 tokens. Actual turn lengths vary. The percentage beside the provider is the model’s share of Codex turns on days used for the estimate. The percentage beside the token count is its share of all displayed tokens. Days with tokens but no usable split appear once under **All models**.
 
 Choose **Widget → Add daily burn widget** or find **Quotaman (Daily burn)** in the launcher. With multiple providers enabled, tap the name to switch between **Overall** and individual providers. Tap the metric to change it. Each copy remembers its own selection. Tap the chart to open that metric in **Burn**. The widget’s **Overall** includes only enabled providers, while the app’s **Overall** includes all monitored providers.
 
@@ -30,7 +32,7 @@ Quotaman keeps up to 91 days on this device. The selected day shows the source o
 
 Codex refresh also requests the [profile's daily token totals](https://github.com/openai/codex/blob/main/codex-rs/backend-client/src/types.rs). These use provider dates and may arrive late. A refresh updates the dates returned and preserves other cached dates. If the profile is unavailable, quota tracking continues. The **Quota** tab still shows the five-hour and weekly limits.
 
-Select a day in **Burn → OpenAI Codex** to see **Model activity**. Each bar shows the model’s share of that day’s reported allowance use, combining speeds. Turn counts come from a separate report. Either measure can be missing. **Latest model activity** jumps to the most recent day with data. Quotaman keeps up to 91 days and never uses these percentages to estimate tokens.
+Select a day in **Burn → OpenAI Codex** to see **Model activity**. Each bar shows the model’s share of that day’s reported allowance use, combining speeds. Turn counts come from a separate report. Either measure can be missing. **Latest model activity** jumps to the most recent day with data. Only turn counts affect the estimated token split.
 
 ### Grok Build
 

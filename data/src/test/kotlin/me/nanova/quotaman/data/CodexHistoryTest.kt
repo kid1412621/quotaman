@@ -44,8 +44,10 @@ class CodexHistoryTest {
         val account = Account(AccountStatus.CONNECTED, codexModels = history)
             .refreshed(quota(8, 12, 7), zone, mapOf(today to 456L))
         val state = MonitorState(false, emptyMap(), mapOf(Provider.CODEX to account), emptySet(), emptyMap())
-        assertEquals(listOf(ModelBurn(Provider.CODEX, "All models", 456.0)),
-            state.modelBurn(listOf(Provider.CODEX), today))
+        assertEquals(listOf(
+            ModelBurn(Provider.CODEX, "astra", 423.0, 13.0 / 14),
+            ModelBurn(Provider.CODEX, "sol", 33.0, 1.0 / 14),
+        ), state.modelBurn(listOf(Provider.CODEX), today))
         assertTrue(state.modelBurn(listOf(Provider.CODEX), today.minusDays(1)).isEmpty())
     }
 

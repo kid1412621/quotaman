@@ -13,6 +13,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,14 +91,14 @@ internal fun ModelBurnSection(
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    val rows = state.modelBurn(providers, start, today)
-    val range = "${start.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))} – ${today.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))}"
     SettingsCard(
         header = { SectionToggle("By model", expanded, onToggle = onToggle) },
         showContent = expanded,
     ) {
+        val rows = remember(state, providers, start, today) { state.modelBurn(providers, start, today) }
+        val formatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
         Text(
-            range,
+            "${start.format(formatter)} – ${today.format(formatter)}",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -110,11 +111,14 @@ internal fun ModelBurnSection(
             )
         } else {
             ModelBurnBars(rows)
-            Text(
-                "Bars add tokens across the Burn history range. Providers that report only a daily total appear as All models.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (rows.any { it.turnShare != null }) {
+                Text("≈ Codex tokens are estimated from each model’s share of turns each day.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (rows.any { it.model == "All models" }) {
+                Text("All models includes only days without a model breakdown.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -123,6 +127,8 @@ internal fun ModelBurnSection(
 internal fun ModelBurnBars(rows: List<ModelBurn>) {
     val peak = rows.maxOf { it.tokens }.coerceAtLeast(1.0)
     val total = rows.sumOf { it.tokens }.coerceAtLeast(1.0)
+    val percent = NumberFormat.getPercentInstance().apply { maximumFractionDigits = 1 }
+    fun share(value: Double) = if (value < 0.001) "<${percent.format(0.001)}" else percent.format(value)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         rows.forEach { row ->
             val accent = colorResource(row.provider.accentRes)
@@ -135,10 +141,12 @@ internal fun ModelBurnBars(rows: List<ModelBurn>) {
                     ProviderGlyph(row.provider)
                     Column(Modifier.weight(1f)) {
                         Text(row.model, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                        Text(row.provider.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val subtitle = row.turnShare?.let { "${row.provider.label} · ${share(it)} of turns" } ?: row.provider.label
+                        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    val prefix = if (row.turnShare == null) "" else "≈"
                     Text(
-                        "${number(row.tokens)} · ${((row.tokens / total) * 100).toInt()}%",
+                        "$prefix${number(row.tokens)} · ${share(row.tokens / total)}",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }

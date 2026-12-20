@@ -65,7 +65,8 @@ private fun ModelBurnContent(state: MonitorState) {
     val today = LocalDate.now()
     val start = today.minusDays(90)
     val providers = state.widgetOrder.filter { it in state.widgetProviders && (state.demo || it in state.accounts) }
-    val rows = state.modelBurn(providers, start, today).take(if (size.height.value < 180) 3 else 5)
+    val allRows = state.modelBurn(providers, start, today)
+    val rows = allRows.take(if (size.height.value < 180) 3 else 5)
     val open = actionStartActivity(Intent(context, MainActivity::class.java).apply {
         data = Uri.Builder().scheme("quotaman").authority("burn").appendPath(OVERALL_BURN).appendPath("models").build()
         putExtra(PROVIDER_EXTRA, OVERALL_BURN)
@@ -79,7 +80,7 @@ private fun ModelBurnContent(state: MonitorState) {
         }
         return
     }
-    val total = rows.sumOf { it.tokens }
+    val total = allRows.sumOf { it.tokens }
     val amount = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 0 }.format(total)
     val chart = drawModelBars(
         rows,
@@ -127,7 +128,7 @@ private fun drawModelBars(
     val rowHeight = height / rows.size.coerceAtLeast(1)
     rows.forEachIndexed { index, row ->
         val top = index * rowHeight
-        val name = row.model.take(22)
+        val name = if (row.turnShare != null) "≈${row.model.take(21)}" else row.model.take(22)
         canvas.drawText(name, 0f, top + 26f, label)
         val barTop = top + 34f
         val barHeight = (rowHeight - 42f).coerceAtLeast(10f)

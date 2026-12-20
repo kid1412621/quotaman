@@ -4,6 +4,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.floor
 
 // Each window has its own counter. Adding session and weekly changes would count work twice.
 typealias BurnHistory = Map<LocalDate, Map<String, Double>>
@@ -239,6 +240,8 @@ data class ModelBurn(
     val provider: Provider,
     val model: String,
     val tokens: Double,
+    // Only present when some tokens were estimated from this model's reported Codex turns.
+    val turnShare: Double? = null,
 ) {
     val key get() = "${provider.name}/$model"
 }
@@ -248,16 +251,48 @@ fun MonitorState.modelBurn(providers: List<Provider>, date: LocalDate): List<Mod
 
 fun MonitorState.modelBurn(providers: List<Provider>, start: LocalDate, today: LocalDate): List<ModelBurn> {
     val totals = mutableMapOf<Pair<Provider, String>, Double>()
+    val codexTurns = mutableMapOf<String, Double>()
     for (epoch in start.toEpochDay()..today.toEpochDay()) {
         val date = LocalDate.ofEpochDay(epoch)
         for (provider in providers) {
-            for ((model, tokens) in modelTokens(provider, date)) {
+            val reported = modelTokens(provider, date)
+            val models = if (!demo && reported.isEmpty()) {
+                val daily = dailyTokenTotal(provider, date)?.takeIf { it > 0 } ?: continue
+                val turns = if (provider == Provider.CODEX) {
+                    accounts[provider]?.codexModels?.turns?.get(date).orEmpty()
+                        .filter { (model, count) -> model.isNotBlank() && count > 0 && count % 1.0 == 0.0 }
+                } else emptyMap()
+                if (turns.isEmpty()) mapOf("All models" to daily)
+                else {
+                    for ((model, count) in turns) codexTurns[model] = (codexTurns[model] ?: 0.0) + count
+                    estimateByTurns(daily, turns)
+                }
+            } else reported
+            for ((model, tokens) in models) {
                 if (tokens > 0) totals[provider to model] = (totals[provider to model] ?: 0.0) + tokens
             }
         }
     }
-    return totals.map { (key, tokens) -> ModelBurn(key.first, key.second, tokens) }
-        .sortedWith(compareByDescending<ModelBurn> { it.tokens }.thenBy { it.key })
+    val totalTurns = codexTurns.values.sum()
+    return totals.map { (key, tokens) ->
+        val (provider, model) = key
+        val share = if (provider == Provider.CODEX) codexTurns[model]?.div(totalTurns) else null
+        ModelBurn(provider, model, tokens, share)
+    }.sortedWith(compareByDescending<ModelBurn> { it.tokens }.thenBy { it.key })
+}
+
+// Split each day's whole tokens before summing the range. Assign leftover tokens to
+// the largest fractional remainders so the displayed counts preserve the daily total.
+private fun estimateByTurns(tokens: Double, turns: Map<String, Double>): Map<String, Double> {
+    val total = turns.values.sum()
+    val shares = turns.mapValues { (_, count) -> tokens * count / total }
+    val amounts = shares.mapValuesTo(mutableMapOf()) { floor(it.value) }
+    val remaining = (tokens - amounts.values.sum()).toInt()
+    val order = shares.keys.sortedWith(
+        compareByDescending<String> { shares.getValue(it) - amounts.getValue(it) }.thenBy { it },
+    )
+    for (model in order.take(remaining)) amounts[model] = amounts.getValue(model) + 1
+    return amounts
 }
 
 fun MonitorState.latestModelBurnDate(providers: List<Provider>, start: LocalDate, today: LocalDate): LocalDate? =
@@ -266,10 +301,7 @@ fun MonitorState.latestModelBurnDate(providers: List<Provider>, start: LocalDate
 
 private fun MonitorState.modelTokens(provider: Provider, date: LocalDate): Map<String, Double> {
     if (!demo) {
-        val stored = accounts[provider]?.modelTokens?.get(date).orEmpty().filterValues { it > 0 }
-        if (stored.isNotEmpty()) return stored
-        val daily = dailyTokenTotal(provider, date) ?: return emptyMap()
-        return if (daily > 0) mapOf("All models" to daily) else emptyMap()
+        return accounts[provider]?.modelTokens?.get(date).orEmpty().filterValues { it > 0 }
     }
     if (kotlin.random.Random(date.toEpochDay() * 31 + provider.ordinal).nextInt(3) == 0) return emptyMap()
     return demoModels(provider).mapIndexed { index, model ->

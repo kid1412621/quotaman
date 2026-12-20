@@ -9,13 +9,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material3.*
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.*
@@ -26,6 +24,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -54,7 +53,7 @@ internal fun BurnScreen(
     onGrokUsage: () -> Unit,
 ) {
     val providers = state.monitoredProviders
-    val grid = rememberLazyGridState()
+    val list = rememberLazyListState()
     val showOverall = providers.size > 1
     var metrics by rememberSaveable(state.demo) { mutableStateOf(mapOf<Provider?, String>()) }
     var selectedDay by rememberSaveable(state.demo, today) { mutableLongStateOf(today.toEpochDay()) }
@@ -62,28 +61,6 @@ internal fun BurnScreen(
     var providersOpen by rememberSaveable { mutableStateOf(true) }
     var modelsOpen by rememberSaveable { mutableStateOf(true) }
     var collapsedProviders by rememberSaveable { mutableStateOf(listOf<String>()) }
-    LaunchedEffect(request) {
-        if (request == null) return@LaunchedEffect
-        request.metric?.takeUnless { request.models }?.let { metrics = metrics + (request.provider to it) }
-        if (request.provider != null || request.metric != null) selectedDay = today.toEpochDay()
-        if (request.models) modelsOpen = true
-        if (request.provider != null) {
-            providersOpen = true
-            collapsedProviders = collapsedProviders - request.provider.name
-        } else if (!request.models) overallOpen = true
-        val showProviderCards = !showOverall || providersOpen || request.provider != null
-        val index = providers.indexOf(request.provider)
-        val modelIndex = (if (showOverall) 2 else 0) + if (showProviderCards) providers.size else 0
-        grid.requestScrollToItem(
-            when {
-                request.models -> modelIndex
-                showOverall && index >= 0 -> 2 + index
-                index >= 0 -> index
-                else -> 0
-            },
-        )
-        onHandled()
-    }
     if (providers.isEmpty()) {
         EmptyAccounts(onAccounts)
         return
@@ -103,42 +80,81 @@ internal fun BurnScreen(
             onSelect = { selectedDay = start.toEpochDay() + it },
             metric = metrics[provider], onMetric = { metrics = metrics + (provider to it) },
             expanded = expanded, onToggle = onToggle,
+            nested = showOverall && provider != null,
         )
     }
-    val visibleProviders = if (!showOverall || providersOpen) providers else emptyList()
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(324.dp),
-        state = grid,
-        contentPadding = PaddingValues(MdSpacing.sm),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (showOverall) {
-            item(key = "overall", span = { GridItemSpan(maxLineSpan) }) {
-                calendar(null, overallOpen) { overallOpen = !overallOpen }
-            }
-            item(key = "providers", span = { GridItemSpan(maxLineSpan) }) {
-                SettingsCard(
-                    header = {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = MdSpacing.sm)) {
+        val columns = ((maxWidth - 8.dp) / 332.dp).toInt().coerceIn(1, providers.size)
+        val rows = providers.chunked(columns)
+        LaunchedEffect(request) {
+            if (request == null) return@LaunchedEffect
+            request.metric?.takeUnless { request.models }?.let { metrics = metrics + (request.provider to it) }
+            if (request.provider != null || request.metric != null) selectedDay = today.toEpochDay()
+            if (request.models) modelsOpen = true
+            if (request.provider != null) {
+                providersOpen = true
+                collapsedProviders = collapsedProviders - request.provider.name
+            } else if (!request.models) overallOpen = true
+            list.requestScrollToItem(burnTargetIndex(request, rows, providersOpen))
+            onHandled()
+        }
+        val shape = MaterialTheme.shapes.extraLarge
+        val square = CornerSize(0.dp)
+        val groupColor = MaterialTheme.colorScheme.surfaceContainer
+        LazyColumn(state = list, contentPadding = PaddingValues(vertical = MdSpacing.sm)) {
+            if (showOverall) {
+                item(key = "overall") {
+                    calendar(null, overallOpen) { overallOpen = !overallOpen }
+                    Spacer(Modifier.height(12.dp))
+                }
+                item(key = "providers") {
+                    Surface(
+                        color = groupColor,
+                        shape = if (providersOpen) shape.copy(bottomStart = square, bottomEnd = square) else shape,
+                    ) {
                         SectionToggle("By provider", providersOpen, onToggle = { providersOpen = !providersOpen })
-                    },
-                    showContent = false,
+                    }
+                }
+            }
+            // Keep each row addressable by widget links while drawing one continuous group.
+            if (!showOverall || providersOpen) {
+                itemsIndexed(rows, key = { _, row -> row.first().name }) { index, row ->
+                    val last = index == rows.lastIndex
+                    val panel = if (!showOverall) Modifier else Modifier
+                        .background(groupColor, if (last) shape.copy(topStart = square, topEnd = square) else RectangleShape)
+                        .padding(start = 8.dp, end = 8.dp, bottom = if (last) 8.dp else 4.dp)
+                    Row(panel.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { provider ->
+                            key(provider) {
+                                Box(Modifier.weight(1f)) {
+                                    calendar(provider, provider.name !in collapsedProviders) {
+                                        collapsedProviders = if (provider.name in collapsedProviders) collapsedProviders - provider.name
+                                        else collapsedProviders + provider.name
+                                    }
+                                }
+                            }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+            item(key = "models") {
+                Spacer(Modifier.height(12.dp))
+                ModelBurnSection(
+                    state, providers, start, today,
+                    expanded = modelsOpen, onToggle = { modelsOpen = !modelsOpen },
                 )
             }
         }
-        items(visibleProviders, key = { it.name }) { provider ->
-            calendar(provider, provider.name !in collapsedProviders) {
-                collapsedProviders = if (provider.name in collapsedProviders) collapsedProviders - provider.name
-                else collapsedProviders + provider.name
-            }
-        }
-        item(key = "models", span = { GridItemSpan(maxLineSpan) }) {
-            ModelBurnSection(
-                state, providers, start, today,
-                expanded = modelsOpen, onToggle = { modelsOpen = !modelsOpen },
-            )
-        }
     }
+}
+
+internal fun burnTargetIndex(request: MonitorLink.Burn, rows: List<List<Provider>>, providersOpen: Boolean): Int {
+    val grouped = rows.size > 1 || rows.firstOrNull().orEmpty().size > 1
+    val offset = if (grouped) 2 else 0
+    if (request.models) return offset + if (!grouped || providersOpen) rows.size else 0
+    val index = rows.indexOfFirst { request.provider in it }
+    return if (index < 0) 0 else offset + index
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -242,17 +258,23 @@ private fun BurnCalendar(
     onMetric: (String) -> Unit,
     expanded: Boolean,
     onToggle: () -> Unit,
+    nested: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val feedback = LocalHapticFeedback.current
     SettingsCard(
-        containerColor = if (provider == null) colors.primaryContainer else colors.surfaceContainerLow,
+        containerColor = when {
+            provider == null -> colors.primaryContainer
+            nested -> colors.surfaceContainerLowest
+            else -> colors.surfaceContainerLow
+        },
+        shape = if (nested) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraLarge,
         header = {
             SectionToggle(
                 title = provider?.label ?: "Overall",
                 expanded = expanded,
                 onToggle = onToggle,
-                leading = provider?.let { { ProviderMark(it) } },
+                leading = provider?.let { { if (nested) ProviderGlyph(it, 24.dp) else ProviderMark(it) } },
                 trailing = if (demo) {
                     { StatusTag("Demo", colors.secondaryContainer, colors.onSecondaryContainer) }
                 } else null,

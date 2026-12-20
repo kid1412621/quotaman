@@ -165,6 +165,51 @@ class BurnTest {
         assertFalse(compact.contains(null))
     }
 
+    @Test fun modelBurnEstimatesEachCodexDayByTurnsThenRanksAllProvidersTogether() {
+        val yesterday = day.minusDays(1)
+        val first = day.minusDays(2)
+        val codex = account.copy(
+            burn = mapOf(
+                first to mapOf(dailyTokensBurnKey to 45.0),
+                yesterday to mapOf(dailyTokensBurnKey to 1_000.0),
+                day to mapOf(dailyTokensBurnKey to 80.0),
+            ),
+            codexModels = CodexModelHistory(
+                usage = mapOf(first to mapOf("a" to 100.0)),
+                turns = mapOf(
+                    first.minusDays(1) to mapOf("missing" to 50.0),
+                    yesterday to mapOf("a" to 3.0, "b" to 1.0),
+                    day to mapOf("a" to 1.0, "b" to 3.0),
+                ),
+            ),
+        )
+        val grok = account.copy(modelTokens = mapOf(day to mapOf("a" to 500.0)))
+        val state = MonitorState(false, emptyMap(), mapOf(Provider.CODEX to codex, Provider.GROK to grok),
+            emptySet(), emptyMap())
+        val rows = state.modelBurn(state.monitoredProviders, first.minusDays(1), day)
+        assertEquals(listOf(
+            ModelBurn(Provider.CODEX, "a", 770.0, 0.5),
+            ModelBurn(Provider.GROK, "a", 500.0),
+            ModelBurn(Provider.CODEX, "b", 310.0, 0.5),
+            ModelBurn(Provider.CODEX, "All models", 45.0),
+        ), rows)
+        assertEquals(1_625.0, rows.sumOf { it.tokens }, 0.0)
+        assertEquals(80.0, state.modelBurn(listOf(Provider.CODEX), day).sumOf { it.tokens }, 0.0)
+        assertTrue(state.copy(demo = true).modelBurn(listOf(Provider.CODEX), first, day).all { it.turnShare == null })
+    }
+
+    @Test fun codexRoundingPreservesWholeTokensAndDirectCountsTakePriority() {
+        val history = CodexModelHistory(turns = mapOf(day to mapOf("b" to 1.0, "a" to 1.0, "unused" to 0.0)))
+        val codex = account.copy(burn = mapOf(day to mapOf(dailyTokensBurnKey to 101.0)), codexModels = history)
+        fun rows(source: Account) = MonitorState(false, emptyMap(), mapOf(Provider.CODEX to source), emptySet(), emptyMap())
+            .modelBurn(listOf(Provider.CODEX), day)
+        assertEquals(listOf(ModelBurn(Provider.CODEX, "a", 51.0, 0.5), ModelBurn(Provider.CODEX, "b", 50.0, 0.5)), rows(codex))
+        val empty = CodexModelHistory(turns = mapOf(day to mapOf("zero" to 0.0, "invalid" to -1.0)))
+        assertEquals(listOf(ModelBurn(Provider.CODEX, "All models", 101.0)), rows(codex.copy(codexModels = empty)))
+        assertEquals(listOf(ModelBurn(Provider.CODEX, "a", 101.0)),
+            rows(codex.copy(modelTokens = mapOf(day to mapOf("a" to 101.0)))))
+    }
+
     @Test fun modelBurnRanksProvidersAndKeepsDemoSeparate() {
         val grok = account.copy(modelTokens = mapOf(
             day.minusDays(1) to mapOf("grok-4" to 15.0),
