@@ -187,6 +187,7 @@ class ReadingTest {
         assertEquals(ProgressBarStyle.CURLY, defaults.appProgressStyle)
         assertEquals(ProgressBarStyle.CURLY, defaults.widgetProgressStyle)
         assertEquals(WidgetStyle.STANDARD, defaults.widgetStyle)
+        assertEquals(ModelBarDirection.HORIZONTAL, defaults.modelBarDirection)
         assertEquals(BatteryWidgetLayout.CIRCLE, defaults.batteryWidgetLayout)
         assertFalse(defaults.resetReminderOnlyWhenLow)
     }

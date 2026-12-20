@@ -20,9 +20,9 @@ With multiple providers, **Burn** opens with **Overall** above the individual ca
 
 **Codex** models appear in the same ranking. **≈** marks token estimates. Quotaman divides each day’s profile total in proportion to the reported turns by model, then adds those estimates across the range. A model with 3 of 4 turns on a 1,000-token day gets an estimated 750 tokens. Actual turn lengths vary. The percentage beside the provider is the model’s share of Codex turns on days used for the estimate. The percentage beside the token count is its share of all displayed tokens. Days with tokens but no usable split appear once under **All models**.
 
-Choose **Widget → Add daily burn widget** or find **Quotaman (Daily burn)** in the launcher. With multiple providers enabled, tap the name to switch between **Overall** and individual providers. Tap the metric to change it. Each copy remembers its own selection. Tap the chart to open that metric in **Burn**. The widget’s **Overall** includes only enabled providers, while the app’s **Overall** includes all monitored providers.
+Choose **Widget → Daily burn → Add Daily burn widget** or find **Quotaman (Daily burn)** in the launcher. With multiple providers enabled, tap the name to switch between **Overall** and individual providers. Tap the metric to change it. Each copy remembers its own selection. Tap the chart to open that metric in **Burn**. The widget’s **Overall** includes only enabled providers, while the app’s **Overall** includes all monitored providers.
 
-Choose **Widget → Add model burn widget** or find **Quotaman (Model burn)** in the launcher. It shows ranked bars for the last 91 days of model totals among enabled providers. Tap it to open **Burn** at **By model**.
+Choose **Widget → Models → Add Model burn widget** or find **Quotaman (Model burn)** in the launcher. It shows ranked bars for the last 91 days of model totals among enabled providers. Choose horizontal or vertical bars for all copies. Each bar uses its provider’s accent color. Tap the widget to open **Burn** at **By model**.
 
 The Burn widget uses soft gray for missing days and a stronger gray for measured zero. Four activity levels use the provider accent or the theme’s primary color for Overall. The strongest shade marks the visible peak range.
 
@@ -62,7 +62,7 @@ Use JDK 25 and Android SDK platform 37.1. Open the repository in Android Studio,
 .\gradlew.bat :app:assembleDebug :domain:test
 ```
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The app runs on Android 8.0 and later, with wallpaper-based dynamic color on Android 12 and later. Add **Quotaman** from the launcher’s widget picker. Set the app order in **Quota → Reorder** when tracking multiple providers. Set a separate home-screen order in **Widget → Reorder widget providers**.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The app runs on Android 8.0 and later, with wallpaper-based dynamic color on Android 12 and later. Choose **Widget → Quota** and select **Standard** or **Battery** to configure and add a quota widget. You can also use the launcher’s widget picker. Set the app order in **Quota → Reorder** when tracking multiple providers. Set a separate home-screen order in **Widget → Reorder providers**.
 
 ## Architecture
 

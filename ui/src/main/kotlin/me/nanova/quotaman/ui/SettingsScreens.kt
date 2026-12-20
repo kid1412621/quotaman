@@ -77,6 +77,8 @@ import me.nanova.quotaman.domain.QuotaStatus
 import me.nanova.quotaman.domain.QuotaTextSize
 import me.nanova.quotaman.domain.QuotaValueMode
 import me.nanova.quotaman.domain.ThemeMode
+import me.nanova.quotaman.domain.AppSettings
+import me.nanova.quotaman.domain.ModelBarDirection
 import me.nanova.quotaman.domain.WidgetStyle
 import me.nanova.quotaman.ui.theme.MdSpacing
 import java.time.Instant
@@ -517,86 +519,62 @@ internal fun AccountsScreen(
     }
 }
 
+private enum class WidgetTab(val label: String) {
+    QUOTA("Quota"), DAILY("Daily burn"), MODELS("Models"),
+}
+
 @Composable
 internal fun WidgetSettings(
     state: MonitorState, now: Instant, refreshing: Boolean, model: MonitorViewModel, pinWidget: (() -> Unit)?,
+    pinBatteryWidget: (() -> Unit)?,
     pinBurnWidget: (() -> Unit)?,
     pinModelBurnWidget: (() -> Unit)? = null,
 ) {
     var reorder by rememberSaveable { mutableStateOf(false) }
     val settings = state.settings
+    var tab by rememberSaveable { mutableStateOf(WidgetTab.QUOTA) }
+    val battery = settings.widgetStyle == WidgetStyle.BATTERY
+    val pin = when (tab) {
+        WidgetTab.QUOTA -> if (battery) pinBatteryWidget else pinWidget
+        WidgetTab.DAILY -> pinBurnWidget
+        WidgetTab.MODELS -> pinModelBurnWidget
+    }
+    val name = when (tab) {
+        WidgetTab.QUOTA -> if (battery) "Battery" else "Quota"
+        WidgetTab.DAILY -> "Daily burn"
+        WidgetTab.MODELS -> "Model burn"
+    }
     SettingsList {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("Home screen widget")
-                Text("Choose the providers to include in your home screen widget.")
-                if (pinWidget != null) {
-                    Button(shapes = ButtonDefaults.shapes(), onClick = pinWidget) { Text("Add to home screen") }
-                } else {
-                    Text("Add ${stringResource(R.string.app_name)} from your launcher’s widget picker.")
-                }
-                OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { reorder = true }) { Text("Reorder widget providers") }
-            }
+            ConnectedChoices(WidgetTab.entries, tab, WidgetTab::label) { tab = it }
         }
         item {
             SettingsCard {
-                Text("Daily burn", style = MaterialTheme.typography.titleLarge)
-                Text("With multiple providers enabled, tap the name to switch providers or see Overall. Tap the metric to change it or the chart to open Burn.")
-                if (pinBurnWidget != null) {
-                    FilledTonalButton(onClick = pinBurnWidget, shapes = ButtonDefaults.shapes()) { Text("Add daily burn widget") }
-                } else {
-                    Text("Choose Quotaman (Daily burn) in your widget picker.")
+                Text(name, style = MaterialTheme.typography.titleLarge)
+                when (tab) {
+                    WidgetTab.DAILY -> Text("Tap the provider or metric on the widget to cycle through available choices. Tap the chart to open Burn.")
+                    WidgetTab.MODELS -> {
+                        Text("Tokens by model over the last 91 days. Colors identify providers. ≈ marks estimates.")
+                        Text("Bar direction", style = MaterialTheme.typography.titleSmall)
+                        ConnectedChoices(ModelBarDirection.entries, settings.modelBarDirection, ModelBarDirection::label) { direction ->
+                            model.updateSettings { it.copy(modelBarDirection = direction) }
+                        }
+                        ModelWidgetPreview(state)
+                    }
+                    WidgetTab.QUOTA -> QuotaWidgetOptions(settings, model)
                 }
-            }
-        }
-        item {
-            SettingsCard {
-                Text("Model burn", style = MaterialTheme.typography.titleLarge)
-                Text("Shows ranked token bars by model for the last 91 days. Tap the widget to open Burn.")
-                if (pinModelBurnWidget != null) {
-                    FilledTonalButton(onClick = pinModelBurnWidget, shapes = ButtonDefaults.shapes()) { Text("Add model burn widget") }
-                } else {
-                    Text("Choose Quotaman (Model burn) in your widget picker.")
-                }
-            }
-        }
-        item {
-            SettingsCard {
-                Text("Widget appearance", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Widget style",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ConnectedChoices(WidgetStyle.entries, settings.widgetStyle, WidgetStyle::label) { style ->
-                    model.updateSettings { it.copy(widgetStyle = style) }
-                }
-                if (settings.widgetStyle == WidgetStyle.STANDARD) {
-                    Spacer(Modifier.height(MdSpacing.xxs))
-                    Text(
-                        "Widget progress bar",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    ConnectedChoices(ProgressBarStyle.entries, settings.widgetProgressStyle, ProgressBarStyle::label) { style ->
-                        model.updateSettings { it.copy(widgetProgressStyle = style) }
+                if (pin != null) {
+                    Button(onClick = pin, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
+                        Text("Add $name widget")
                     }
                 } else {
-                    Spacer(Modifier.height(MdSpacing.xxs))
-                    Text(
-                        "Battery layout",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    ConnectedChoices(
-                        BatteryWidgetLayout.entries, settings.batteryWidgetLayout, BatteryWidgetLayout::label,
-                    ) { layout ->
-                        model.updateSettings { it.copy(batteryWidgetLayout = layout) }
-                    }
+                    val app = stringResource(R.string.app_name)
+                    val entry = if (name == "Quota") app else "$app ($name)"
+                    Text("Choose $entry in your launcher’s widget picker.")
                 }
             }
         }
-        item {
+        if (tab == WidgetTab.QUOTA) item {
             SettingsCard {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -689,6 +667,13 @@ internal fun WidgetSettings(
                 }
             }
         }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("Providers for all widgets")
+                Text("Provider selection and order are shared. Window choices apply only to Quota.")
+                OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { reorder = true }) { Text("Reorder providers") }
+            }
+        }
         items(state.widgetOrder.size, key = { state.widgetOrder[it].name }) { index ->
             val provider = state.widgetOrder[index]
             SettingsCard {
@@ -696,7 +681,7 @@ internal fun WidgetSettings(
                     provider.label, null, provider in state.widgetProviders,
                     leadingContent = { ProviderMark(provider) },
                 ) { model.setWidgetProvider(provider, it) }
-                if (!state.reading(provider)?.allowances.isNullOrEmpty()) {
+                if (tab == WidgetTab.QUOTA && provider in state.widgetProviders && !state.reading(provider)?.allowances.isNullOrEmpty()) {
                     PreviewWindowToggles(state, model, provider, widget = true)
                 }
             }
@@ -705,6 +690,41 @@ internal fun WidgetSettings(
     if (reorder) {
         ProviderOrderDialog("Widget provider order", state.widgetOrder, { reorder = false }) { order ->
             model.setProviderOrder(ProviderOrderTarget.WIDGET, order)
+        }
+    }
+}
+
+@Composable
+private fun QuotaWidgetOptions(settings: AppSettings, model: MonitorViewModel) {
+    Text(
+        "Widget style",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    ConnectedChoices(WidgetStyle.entries, settings.widgetStyle, WidgetStyle::label) { style ->
+        model.updateSettings { it.copy(widgetStyle = style) }
+    }
+    if (settings.widgetStyle == WidgetStyle.STANDARD) {
+        Spacer(Modifier.height(MdSpacing.xxs))
+        Text(
+            "Widget progress bar",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ConnectedChoices(ProgressBarStyle.entries, settings.widgetProgressStyle, ProgressBarStyle::label) { style ->
+            model.updateSettings { it.copy(widgetProgressStyle = style) }
+        }
+    } else {
+        Spacer(Modifier.height(MdSpacing.xxs))
+        Text(
+            "Battery layout",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ConnectedChoices(
+            BatteryWidgetLayout.entries, settings.batteryWidgetLayout, BatteryWidgetLayout::label,
+        ) { layout ->
+            model.updateSettings { it.copy(batteryWidgetLayout = layout) }
         }
     }
 }

@@ -94,6 +94,7 @@ fun MonitorScreen(
     appVersion: String = "0.1.0",
     openApprovalUrl: (String) -> Unit = openUrl,
     pinBurnWidget: (() -> Unit)? = null,
+    pinBatteryWidget: (() -> Unit)? = null,
     pinModelBurnWidget: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -263,7 +264,7 @@ fun MonitorScreen(
                                 state, viewModel.access, connecting, viewModel,
                                 openUrl, openApprovalUrl, requestNotifications,
                             )
-                            route == "Widget" -> WidgetSettings(state, now, refreshing, viewModel, pinWidget, pinBurnWidget, pinModelBurnWidget)
+                            route == "Widget" -> WidgetSettings(state, now, refreshing, viewModel, pinWidget, pinBatteryWidget, pinBurnWidget, pinModelBurnWidget)
                             route == "Settings" -> PreferencesScreen(state, viewModel, appVersion)
                             else -> {
                                 val pullState = rememberPullToRefreshState()

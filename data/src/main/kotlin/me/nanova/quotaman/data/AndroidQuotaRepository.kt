@@ -26,6 +26,7 @@ import me.nanova.quotaman.domain.QuotaTextSize
 import me.nanova.quotaman.domain.QuotaValueMode
 import me.nanova.quotaman.domain.ThemeMode
 import me.nanova.quotaman.domain.WidgetStyle
+import me.nanova.quotaman.domain.ModelBarDirection
 import me.nanova.quotaman.domain.moveProvider
 import me.nanova.quotaman.domain.parseProviderOrder
 import java.time.Clock
@@ -120,6 +121,9 @@ class AndroidQuotaRepository(
                     "BATTERY_BARS" -> WidgetStyle.BATTERY
                     else -> WidgetStyle.entries.firstOrNull { it.name == savedWidgetStyle } ?: WidgetStyle.STANDARD
                 },
+                modelBarDirection = ModelBarDirection.entries.firstOrNull {
+                    it.name == preferences.getString("model_bar_direction", null)
+                } ?: ModelBarDirection.HORIZONTAL,
                 batteryWidgetLayout = BatteryWidgetLayout.entries.firstOrNull {
                     it.name == preferences.getString("battery_widget_layout", null)
                 } ?: if (savedWidgetStyle == "BATTERY_BARS") BatteryWidgetLayout.BAR else BatteryWidgetLayout.CIRCLE,
@@ -705,6 +709,7 @@ class AndroidQuotaRepository(
             .putString("app_progress_style", settings.appProgressStyle.name)
             .putString("widget_progress_style", settings.widgetProgressStyle.name)
             .putString("widget_style", settings.widgetStyle.name)
+            .putString("model_bar_direction", settings.modelBarDirection.name)
             .putString("battery_widget_layout", settings.batteryWidgetLayout.name)
             .apply()
         mutableState.update { it.copy(settings = settings) }

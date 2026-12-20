@@ -2,7 +2,7 @@
     <string name="burn_widget_name">Quotaman (Daily burn)</string>
     <string name="burn_widget_description">Daily quota usage. Tap the provider or window to cycle through your choices.</string>
     <string name="model_burn_widget_name">Quotaman (Model burn)</string>
-    <string name="model_burn_widget_description">Token totals by model. Tap to open Burn.</string>
+    <string name="model_burn_widget_description">Tokens by model over 91 days. Choose horizontal or vertical bars in Quotaman.</string>
     <string name="widget_description">AI coding quota and reset times</string>
     <string name="battery_widget_description">AI coding quota in battery circles or bars</string>
 </resources>

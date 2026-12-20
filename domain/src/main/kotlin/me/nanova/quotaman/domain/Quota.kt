@@ -251,6 +251,10 @@ enum class ProgressBarStyle(val label: String) {
     STRAIGHT("Straight"), CURLY("Curly"), CIRCLE("Circle"),
 }
 
+enum class ModelBarDirection(val label: String) {
+    HORIZONTAL("Horizontal"), VERTICAL("Vertical"),
+}
+
 enum class WidgetStyle(val label: String) {
     STANDARD("Standard"), BATTERY("Battery"),
 }
@@ -271,6 +275,7 @@ data class AppSettings(
     val appProgressStyle: ProgressBarStyle = ProgressBarStyle.CURLY,
     val widgetProgressStyle: ProgressBarStyle = ProgressBarStyle.CURLY,
     val widgetStyle: WidgetStyle = WidgetStyle.STANDARD,
+    val modelBarDirection: ModelBarDirection = ModelBarDirection.HORIZONTAL,
     val batteryWidgetLayout: BatteryWidgetLayout = BatteryWidgetLayout.CIRCLE,
 )
 

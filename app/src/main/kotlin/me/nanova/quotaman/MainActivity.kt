@@ -81,9 +81,14 @@ class MainActivity : ComponentActivity() {
         }
         if (savedInstanceState == null) processLink(intent)
         val widgetManager = AppWidgetManager.getInstance(this)
-        val pinWidget: (() -> Unit)? = if (widgetManager.isRequestPinAppWidgetSupported) {
-            { widgetManager.requestPinAppWidget(ComponentName(this, QuotaWidgetReceiver::class.java), null, null) }
-        } else null
+        fun pinAction(receiver: Class<*>): (() -> Unit)? {
+            if (!widgetManager.isRequestPinAppWidgetSupported) return null
+            return {
+                if (!widgetManager.requestPinAppWidget(ComponentName(this, receiver), null, null)) {
+                    android.widget.Toast.makeText(this, "Use your launcher’s widget picker", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             val darkTheme = when (state.settings.themeMode) {
@@ -96,13 +101,10 @@ class MainActivity : ComponentActivity() {
                     viewModel = model,
                     links = links,
                     requestNotifications = ::requestNotifications,
-                    pinWidget = pinWidget,
-                    pinBurnWidget = if (widgetManager.isRequestPinAppWidgetSupported) {
-                        { widgetManager.requestPinAppWidget(ComponentName(this, BurnWidgetReceiver::class.java), null, null) }
-                    } else null,
-                    pinModelBurnWidget = if (widgetManager.isRequestPinAppWidgetSupported) {
-                        { widgetManager.requestPinAppWidget(ComponentName(this, ModelBurnWidgetReceiver::class.java), null, null) }
-                    } else null,
+                    pinWidget = pinAction(QuotaWidgetReceiver::class.java),
+                    pinBatteryWidget = pinAction(QuotaBatteryWidgetReceiver::class.java),
+                    pinBurnWidget = pinAction(BurnWidgetReceiver::class.java),
+                    pinModelBurnWidget = pinAction(ModelBurnWidgetReceiver::class.java),
                     openUrl = ::openUrl,
                     appVersion = BuildConfig.VERSION_NAME,
                     openApprovalUrl = ::openApprovalUrl,
