@@ -70,7 +70,7 @@ import me.nanova.quotaman.ui.displayLabel
 import me.nanova.quotaman.ui.displayedFraction
 import me.nanova.quotaman.ui.iconRes
 import me.nanova.quotaman.ui.resetText
-import me.nanova.quotaman.ui.statusText
+import me.nanova.quotaman.ui.refreshSummary
 import me.nanova.quotaman.ui.widgetTrailingValue
 import me.nanova.quotaman.ui.updatedText
 import me.nanova.quotaman.ui.valueText
@@ -182,7 +182,7 @@ private fun StandardWidgetContent(state: MonitorState, now: Instant, refreshing:
             val accent = ColorProvider(Color(context.getColor(provider.accentRes)))
             val reading = state.reading(provider)
             val allowances = state.previews(provider, widget = true)
-            val status = state.accounts[provider]?.status.takeUnless { state.demo || it == AccountStatus.CONNECTED }
+            val account = state.accounts[provider].takeUnless { state.demo }
             val detail = providerDetailIntent(context, provider)
             Box(GlanceModifier.fillMaxWidth().padding(bottom = 6.dp)) {
                 Column(
@@ -306,8 +306,8 @@ private fun StandardWidgetContent(state: MonitorState, now: Instant, refreshing:
                     Text(
                         listOfNotNull(
                             "Demo".takeIf { state.demo },
-                            reading?.updatedText(now, state.settings.refreshIntervalMinutes),
-                            status?.statusText(),
+                            account?.refreshSummary(now, settings.refreshIntervalMinutes)
+                                ?: reading?.updatedText(now, settings.refreshIntervalMinutes),
                         ).joinToString(" · ").ifEmpty { "Usage unavailable" },
                         style = TextStyle(color = colors.onSurfaceVariant, fontSize = 11.sp),
                     )
@@ -393,9 +393,9 @@ private fun BatteryWidgetContent(state: MonitorState, now: Instant, refreshing: 
                     rowProviders.forEachIndexed { colIndex, provider ->
                         val allowance = state.previews(provider, widget = true).firstOrNull()
                         val fraction = allowance?.displayedFraction(settings.quotaValueMode)?.toFloat()
-                        val accountStatus = state.accounts[provider]?.status
+                        val account = state.accounts[provider]
                         val stale = state.allowanceIsStale(provider, now)
-                        val disconnected = !state.demo && accountStatus != null && accountStatus != AccountStatus.CONNECTED
+                        val disconnected = !state.demo && account != null && !account.showingCache && account.status != AccountStatus.CONNECTED
                         val status = allowance?.quotaStatus(settings.lowQuotaThresholdPercent)
                         val accentInt = context.getColor(provider.accentRes)
                         val ringArgb = when {
@@ -436,7 +436,7 @@ private fun BatteryWidgetContent(state: MonitorState, now: Instant, refreshing: 
                             Text(
                                 widgetTrailingValue(
                                     allowance?.valueText(settings.quotaValueMode) ?: "—",
-                                    accountStatus,
+                                    account,
                                     stale,
                                     state.demo,
                                 ),
@@ -499,9 +499,9 @@ private fun BatteryBarWidgetRow(
     val settings = state.settings
     val allowance = state.previews(provider, widget = true).firstOrNull()
     val fraction = allowance?.displayedFraction(settings.quotaValueMode)?.toFloat()
-    val accountStatus = state.accounts[provider]?.status
+    val account = state.accounts[provider]
     val stale = state.allowanceIsStale(provider, now)
-    val disconnected = !state.demo && accountStatus != null && accountStatus != AccountStatus.CONNECTED
+    val disconnected = !state.demo && account != null && !account.showingCache && account.status != AccountStatus.CONNECTED
     val (trackColor, accent, contentColor) = when {
         stale -> Triple(colors.surfaceVariant, colors.onSurfaceVariant, colors.onSurfaceVariant)
         allowance?.quotaStatus(settings.lowQuotaThresholdPercent) == QuotaStatus.LOW ||
@@ -552,7 +552,7 @@ private fun BatteryBarWidgetRow(
                 Text(
                     widgetTrailingValue(
                         allowance?.valueText(settings.quotaValueMode) ?: "—",
-                        accountStatus,
+                        account,
                         stale,
                         state.demo,
                     ),

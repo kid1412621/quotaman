@@ -2,6 +2,8 @@ package me.nanova.quotaman.ui
 
 import java.util.Locale
 import java.time.Instant
+import me.nanova.quotaman.domain.Account
+import me.nanova.quotaman.domain.Reading
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
 import me.nanova.quotaman.domain.AppSettings
@@ -16,15 +18,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuotaTextTest {
+    @Test fun cachedValuesRemainVisibleAsRefreshesFail() {
+        val now = Instant.parse("2026-01-01T12:00:00Z")
+        val reading = Reading(listOf(Allowance("session", "Session", "%", remainingPercent = 75.0)), now.minusSeconds(3600))
+        val first = Account(AccountStatus.CONNECTED, reading).refreshFailed()
+        val second = first.refreshFailed(AccountStatus.METRICS_UNAVAILABLE)
+        for (account in listOf(first, second)) {
+            assertEquals("Cached · updated 1 hr ago", account.refreshSummary(now, 30))
+            assertEquals("75% · Cached", widgetTrailingValue("75%", account, true, false))
+        }
+        val third = second.refreshFailed()
+        assertEquals("Updates delayed · Cached · updated 1 hr ago", third.refreshSummary(now, 30))
+        assertEquals("75% · Delayed", widgetTrailingValue("75%", third, true, false))
+        assertEquals("Refresh failed", Account(AccountStatus.REFRESH_FAILED).refreshSummary(now, 30))
+    }
+
     @Test fun staleAllowanceDropsTheHealthyTag() {
         assertEquals("Stale", allowanceStatusTag(QuotaStatus.AVAILABLE, stale = true))
         assertEquals("Available", allowanceStatusTag(QuotaStatus.AVAILABLE, stale = false))
         assertEquals("Low quota", allowanceStatusTag(QuotaStatus.LOW, stale = true))
         assertEquals("Exhausted", allowanceStatusTag(QuotaStatus.EXHAUSTED, stale = true))
         assertNull(allowanceStatusTag(QuotaStatus.UNKNOWN, stale = true))
-        assertEquals("Sign-in expired", widgetTrailingValue("75%", AccountStatus.SIGN_IN_EXPIRED, stale = true, demo = false))
-        assertEquals("75% · Stale", widgetTrailingValue("75%", AccountStatus.CONNECTED, stale = true, demo = false))
-        assertEquals("75%", widgetTrailingValue("75%", AccountStatus.SIGN_IN_EXPIRED, stale = true, demo = true))
+        assertEquals("Sign-in expired", widgetTrailingValue("75%", Account(AccountStatus.SIGN_IN_EXPIRED), stale = true, demo = false))
+        assertEquals("75% · Stale", widgetTrailingValue("75%", Account(AccountStatus.CONNECTED), stale = true, demo = false))
+        assertEquals("75%", widgetTrailingValue("75%", Account(AccountStatus.SIGN_IN_EXPIRED), stale = true, demo = true))
     }
 
     @Test fun copilotFreeDistinguishesMissingReadingsFromMeasuredZero() {

@@ -7,6 +7,22 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+class RefreshCacheTest {
+    @Test fun failuresKeepTheLastSampleUntilRecovery() {
+        val reading = Reading(listOf(Allowance("session", "Session", "%", remainingPercent = 75.0)), Instant.EPOCH)
+        val original = Account(AccountStatus.CONNECTED, reading)
+        val failed = original.refreshFailed().refreshFailed().refreshFailed().refreshFailed()
+        assertTrue(failed.updatesDelayed)
+        assertEquals(reading, failed.reading)
+        assertFalse(failed.refreshFailed(AccountStatus.SIGN_IN_EXPIRED).showingCache)
+        val next = reading.copy(fetchedAt = Instant.EPOCH.plusSeconds(60))
+        val recovered = failed.refreshed(next, java.time.ZoneOffset.UTC)
+        assertEquals(next, recovered.reading)
+        assertEquals(0, recovered.consecutiveFailures)
+        assertFalse(recovered.refreshFailed().updatesDelayed)
+    }
+}
+
 class GeminiAccountTest {
     private val gemini = WebSignIn(
         startUrl = "https://gemini.google.com/usage",

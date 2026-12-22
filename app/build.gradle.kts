@@ -35,8 +35,8 @@ android {
         applicationId = "me.nanova.quotaman"
         minSdk = 26
         targetSdk = 37
-        versionCode = 43
-        versionName = "0.2.28"
+        versionCode = 44
+        versionName = "0.2.29"
         if (providers.gradleProperty("liveGrokTest").isPresent) {
             testInstrumentationRunner = "me.nanova.quotaman.GrokLiveTest"
         }

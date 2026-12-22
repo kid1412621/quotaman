@@ -223,7 +223,7 @@ internal fun AccountsScreen(
                     account?.reading?.subscriptionPlan?.let { SubscriptionPlanBadge(it) }
                 }
                 Text(
-                    account?.status?.statusText() ?: if (providerAccess.canConnect) "Disconnected" else "Live connection unavailable",
+                    account?.connectionText() ?: if (providerAccess.canConnect) "Disconnected" else "Live connection unavailable",
                     style = MaterialTheme.typography.labelLarge,
                 )
                 account?.connectionMethod?.let { method ->

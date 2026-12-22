@@ -2,7 +2,7 @@
 
 Quotaman helps you decide which AI coding tool to use next. It opens in demo mode with six providers. Turn demo mode off in **Settings** or connect a provider to see live data.
 
-- **Quota** shows current limits and reset times. Tap a provider to inspect every window and choose which ones appear on its card. The tightest included limit determines readiness even if you hide that window. Stale readings and failed connections count as unknown.
+- **Quota** shows current limits and reset times. Tap a provider to inspect every window and choose which ones appear on its card. The tightest included limit determines readiness even if you hide that window. Stale readings and failed connections count as unknown. If a refresh fails, the app and widgets keep showing the last saved values. After three consecutive fetch failures for a provider, **Updates delayed** appears until the next successful refresh. Pull down to retry.
 - **Burn** shows usage history for the same providers in the same order. **View burn history** in quota details jumps to that provider’s history. Back returns to its limits.
 - **Providers** manages real connections and notifications, including while demo mode is on. Quotaman supports one connection per provider.
 

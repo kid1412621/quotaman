@@ -127,7 +127,19 @@ data class Account(
     val grokBillingDates: Set<LocalDate> = emptySet(),
     val modelTokens: ModelTokenHistory = emptyMap(),
     val codexModels: CodexModelHistory = CodexModelHistory(),
-)
+    val consecutiveFailures: Int = 0,
+) {
+    val showingCache: Boolean get() = reading != null && status.isFetchFailure
+    val updatesDelayed: Boolean get() = showingCache && consecutiveFailures >= 3
+
+    fun refreshFailed(reason: AccountStatus = AccountStatus.REFRESH_FAILED): Account = copy(
+        status = reason,
+        consecutiveFailures = if (reason.isFetchFailure) consecutiveFailures.coerceIn(0, 2) + 1 else 0,
+    )
+}
+
+private val AccountStatus.isFetchFailure: Boolean
+    get() = this == AccountStatus.REFRESH_FAILED || this == AccountStatus.METRICS_UNAVAILABLE
 
 enum class ConnectionMethod(val title: String, val description: String, val preference: Int) {
     GROK_DASHBOARD("Grok dashboard", "Sign in through Cursor for model allowances and automatic personal token history.", 1),

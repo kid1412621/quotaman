@@ -118,7 +118,7 @@ fun Account.refreshed(next: Reading, zone: ZoneId, dailyTokens: Map<LocalDate, L
         }
         if (totals.isNotEmpty()) recent[day] = totals
     }
-    return copy(status = AccountStatus.CONNECTED, reading = next,
+    return copy(status = AccountStatus.CONNECTED, reading = next, consecutiveFailures = 0,
         burn = recent.withDailyTokens(dailyTokens, day))
 }
 

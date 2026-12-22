@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Quotaman 0.2.28 (43) adds horizontal and vertical bars to Model burn, with token counts and provider colors. Open Widget → Models to preview the layout. Choose Quota, Battery, Daily burn or Model burn and use the matching Add button to pin it. ($GITHUB_SHA)" \
+            --release-notes "Quotaman 0.2.29 (44) keeps saved quota values visible in the app and widgets when refreshes fail. After three consecutive failures, Updates delayed appears for that provider. Pull down to retry. The next successful refresh clears the warning. ($GITHUB_SHA)" \
             --non-interactive

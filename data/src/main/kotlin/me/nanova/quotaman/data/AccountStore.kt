@@ -98,6 +98,7 @@ internal class AccountStore(private val preferences: SharedPreferences) {
             grokBillingDates = data.optJSONArray("grok_v2_dates")?.let { dates ->
                 (0 until dates.length()).map { LocalDate.ofEpochDay(dates.getLong(it)) }.toSet()
             }.orEmpty(),
+            consecutiveFailures = data.optInt("consecutive_failures", 0),
             modelTokens = decodeBurn(data.optJSONObject("model_tokens")),
             codexModels = CodexModelHistory(
                 usage = decodeBurn(data.optJSONObject("codex_model_usage")),
@@ -123,6 +124,7 @@ internal class AccountStore(private val preferences: SharedPreferences) {
 
     fun writeAccount(provider: Provider, account: Account, encryptedToken: String? = null): Boolean {
         val json = JSONObject().put("status", account.status.name)
+            .put("consecutive_failures", account.consecutiveFailures)
             .put("reading", account.reading?.let(::encodeReading))
             .put("connection_method", account.connectionMethod?.name)
             .put("burn", encodeBurn(account.burn))

@@ -58,6 +58,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
 import me.nanova.quotaman.domain.AppSettings
@@ -362,7 +363,7 @@ private fun Dashboard(
                 previews = state.previews(provider),
                 status = statuses.getValue(provider),
                 now = now,
-                accountStatus = state.accounts[provider]?.status.takeUnless { state.demo },
+                account = state.accounts[provider].takeUnless { state.demo },
                 settings = state.settings,
                 onClick = { onDetail(provider) },
             )
@@ -456,7 +457,7 @@ private fun ProviderCard(
     previews: List<Allowance>,
     status: QuotaStatus,
     now: Instant,
-    accountStatus: AccountStatus?,
+    account: Account?,
     settings: AppSettings,
     onClick: () -> Unit,
 ) {
@@ -498,8 +499,8 @@ private fun ProviderCard(
                 if (isWarning && limiting != null && limiting !in previews) {
                     Text("${limiting.displayLabel()} · ${status.label}", style = MaterialTheme.typography.titleSmall)
                 }
-                val stale = accountStatus != null && (
-                    accountStatus != AccountStatus.CONNECTED ||
+                val stale = account != null && (
+                    account.status != AccountStatus.CONNECTED ||
                         reading?.isStale(now, settings.refreshIntervalMinutes) == true
                     )
                 previews.forEach { AllowanceSummary(it, now, settings, stale = stale) }
@@ -509,12 +510,10 @@ private fun ProviderCard(
                 Text("Usage unavailable", style = MaterialTheme.typography.titleLarge)
             }
             Text(
-                listOfNotNull(
-                    reading?.updatedText(now, settings.refreshIntervalMinutes),
-                    accountStatus?.takeUnless { it == AccountStatus.CONNECTED }?.statusText(),
-                ).joinToString(" · ").ifEmpty { "No successful refresh" },
+                account?.refreshSummary(now, settings.refreshIntervalMinutes)
+                    ?: reading?.updatedText(now, settings.refreshIntervalMinutes) ?: "No successful refresh",
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
+                color = if (account?.updatesDelayed == true) colors.tertiary else colors.onSurfaceVariant,
             )
         }
     }
@@ -639,7 +638,7 @@ private fun ProviderDetail(
                     ) {
                         ProviderMark(provider)
                         StatusTag(
-                            if (state.demo) "Demo data" else account?.status?.statusText() ?: "Disconnected",
+                            if (state.demo) "Demo data" else account?.connectionText() ?: "Disconnected",
                             colors.surface, colors.onSurface,
                         )
                         reading?.subscriptionPlan?.let { SubscriptionPlanBadge(it) }
@@ -662,6 +661,10 @@ private fun ProviderDetail(
                         TextButton(onClick = { openUrl(model.access.getValue(provider).url) }) { Text("Open GitHub billing") }
                     }
                     reading?.let {
+                        if (!state.demo && account?.updatesDelayed == true) {
+                            Text("We couldn’t refresh usage several times. Showing the last saved values. Pull down to retry.",
+                                style = MaterialTheme.typography.bodyMedium, color = colors.tertiary)
+                        }
                         Text(it.updatedText(now, interval), style = MaterialTheme.typography.bodyMedium)
                         if (dateFormat != QuotaDateFormat.RELATIVE) {
                             Text("Last successful refresh · ${localTime(it.fetchedAt, dateFormat)}", style = MaterialTheme.typography.bodySmall)

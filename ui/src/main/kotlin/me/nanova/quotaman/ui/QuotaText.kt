@@ -1,6 +1,7 @@
 package me.nanova.quotaman.ui
 
 import androidx.compose.ui.text.TextStyle
+import me.nanova.quotaman.domain.Account
 import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Allowance
 import me.nanova.quotaman.domain.AppSettings
@@ -94,14 +95,34 @@ internal fun TextStyle.scaleQuotaText(settings: AppSettings): TextStyle {
     return copy(fontSize = fontSize * scale, lineHeight = lineHeight * scale)
 }
 
-fun Reading.updatedText(now: Instant, intervalMinutes: Int = 30): String {
+fun Account.connectionText(): String = when {
+    updatesDelayed -> "Updates delayed"
+    showingCache -> "Cached"
+    else -> status.statusText()
+}
+
+fun Account.refreshSummary(now: Instant, intervalMinutes: Int): String {
+    val last = reading ?: return if (status == AccountStatus.CONNECTED) "No successful refresh" else status.statusText()
+    if (showingCache) {
+        val prefix = if (updatesDelayed) "Updates delayed · " else ""
+        return "${prefix}Cached · updated ${last.ageText(now)}"
+    }
+    val updated = last.updatedText(now, intervalMinutes)
+    return if (status == AccountStatus.CONNECTED) updated else "$updated · ${status.statusText()}"
+}
+
+private fun Reading.ageText(now: Instant): String {
     val minutes = Duration.between(fetchedAt, now).toMinutes().coerceAtLeast(0)
-    val age = when {
+    return when {
         minutes < 1 -> "just now"
         minutes < 60 -> "$minutes min ago"
         minutes < 1440 -> "${minutes / 60} hr ago"
         else -> "${minutes / 1440} d ago"
     }
+}
+
+fun Reading.updatedText(now: Instant, intervalMinutes: Int = 30): String {
+    val age = ageText(now)
     return if (isStale(now, intervalMinutes)) "Stale · updated $age" else "Updated $age"
 }
 
@@ -125,9 +146,11 @@ fun AccountStatus.compactStatusText(): String = when (this) {
     AccountStatus.BILLING_ACCESS_UNAVAILABLE -> "Billing unavailable"
 }
 
-fun widgetTrailingValue(value: String, status: AccountStatus?, stale: Boolean, demo: Boolean): String = when {
+fun widgetTrailingValue(value: String, account: Account?, stale: Boolean, demo: Boolean): String = when {
     demo || !stale -> value
-    status != null && status != AccountStatus.CONNECTED -> status.compactStatusText()
+    account?.updatesDelayed == true -> "$value · Delayed"
+    account?.showingCache == true -> "$value · Cached"
+    account != null && account.status != AccountStatus.CONNECTED -> account.status.compactStatusText()
     else -> "$value · Stale"
 }
 
