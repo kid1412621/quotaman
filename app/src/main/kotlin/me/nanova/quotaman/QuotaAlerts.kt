@@ -94,12 +94,13 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                     .filter { it.tag?.startsWith("${provider.name}/reset/") == true }
                     .forEach { notifications.cancel(it.tag, it.id) }
             }
-            if (preferences?.lowQuota != true || account.status != AccountStatus.CONNECTED) {
+            val cached = account.status == AccountStatus.CONNECTED || account.showingCache
+            if (preferences?.lowQuota != true || !cached) {
                 notifications.activeNotifications
                     .filter { it.tag?.startsWith("${provider.name}/low/") == true }
                     .forEach { notifications.cancel(it.tag, it.id) }
             }
-            if (account.status != AccountStatus.CONNECTED) return@forEach
+            if (!cached) return@forEach
             val reading = account.reading ?: return@forEach
             if (preferences?.lowQuota == true) {
                 val intervalMinutes = state.settings.refreshIntervalMinutes

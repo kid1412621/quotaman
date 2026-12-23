@@ -72,6 +72,11 @@ class ReadingTest {
         assertFalse(state.allowanceIsStale(provider, now))
         assertTrue(state.allowanceIsStale(provider, now.plusSeconds(1800)))
         assertTrue(expired.allowanceIsStale(provider, now))
+        val cached = state.copy(accounts = mapOf(provider to account.refreshFailed()))
+        assertEquals(QuotaStatus.LOW, cached.quotaStatus(provider, now))
+        assertFalse(cached.allowanceIsStale(provider, now))
+        assertEquals(QuotaStatus.UNKNOWN, cached.quotaStatus(provider, now.plusSeconds(1800)))
+        assertTrue(cached.allowanceIsStale(provider, now.plusSeconds(1800)))
         assertFalse(state.copy(demo = true).allowanceIsStale(provider, now.plusSeconds(1800)))
     }
 

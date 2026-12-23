@@ -307,8 +307,13 @@ data class MonitorState(
         get() = appOrder.filter { if (demo) it in samples else it in accounts }
 
     // Preview preferences affect what is shown, not whether the account is usable.
+    // A fetch failure keeps the last reading until that reading is stale. Sign-in
+    // and billing failures do not.
     fun quotaStatus(provider: Provider, now: Instant): QuotaStatus {
-        if (!demo && accounts[provider]?.status != AccountStatus.CONNECTED) return QuotaStatus.UNKNOWN
+        val account = accounts[provider]
+        if (!demo && account?.status != AccountStatus.CONNECTED && account?.showingCache != true) {
+            return QuotaStatus.UNKNOWN
+        }
         val current = reading(provider) ?: return QuotaStatus.UNKNOWN
         if (current.isStale(now, settings.refreshIntervalMinutes)) return QuotaStatus.UNKNOWN
         return current.primary?.quotaStatus(settings.lowQuotaThresholdPercent) ?: QuotaStatus.UNKNOWN
@@ -317,7 +322,7 @@ data class MonitorState(
     fun allowanceIsStale(provider: Provider, now: Instant): Boolean {
         if (demo) return false
         val account = accounts[provider] ?: return true
-        if (account.status != AccountStatus.CONNECTED) return true
+        if (account.status != AccountStatus.CONNECTED && !account.showingCache) return true
         val current = reading(provider) ?: return true
         return current.isStale(now, settings.refreshIntervalMinutes)
     }

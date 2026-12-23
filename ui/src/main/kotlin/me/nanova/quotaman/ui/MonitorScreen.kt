@@ -499,10 +499,9 @@ private fun ProviderCard(
                 if (isWarning && limiting != null && limiting !in previews) {
                     Text("${limiting.displayLabel()} · ${status.label}", style = MaterialTheme.typography.titleSmall)
                 }
-                val stale = account != null && (
-                    account.status != AccountStatus.CONNECTED ||
-                        reading?.isStale(now, settings.refreshIntervalMinutes) == true
-                    )
+                val closed = account != null &&
+                    account.status != AccountStatus.CONNECTED && !account.showingCache
+                val stale = closed || reading?.isStale(now, settings.refreshIntervalMinutes) == true
                 previews.forEach { AllowanceSummary(it, now, settings, stale = stale) }
             } else if (provider == Provider.COPILOT && reading != null) {
                 Text("No usage reported this month", style = MaterialTheme.typography.titleLarge)

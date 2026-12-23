@@ -292,7 +292,7 @@ private fun BurnCalendar(
                 val linked = account.grokBillingLinked
                 val status = account.reading?.tokenReportStatus
                 val active = dashboard || linked
-                val connected = account.status == AccountStatus.CONNECTED
+                val connected = account.status == AccountStatus.CONNECTED || account.showingCache
                 val noTotals = status == TokenReportStatus.EMPTY && account.grokBillingDates.isEmpty()
                 val needsHelp = !active || noTotals || status == TokenReportStatus.UNREADABLE ||
                     status == TokenReportStatus.UNAVAILABLE
