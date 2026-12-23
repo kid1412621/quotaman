@@ -105,16 +105,11 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
             if (preferences?.lowQuota == true) {
                 val intervalMinutes = state.settings.refreshIntervalMinutes
                 val thresholdPercent = state.settings.lowQuotaThresholdPercent
-                if (!reading.isRefreshOverdue(now, intervalMinutes)) {
-                    reading.allowances.filter {
-                        it.kind == UsageKind.INCLUDED && it.quotaStatus(thresholdPercent) == QuotaStatus.AVAILABLE
-                    }.forEach { allowance ->
-                        val prefix = lowQuotaNotificationPrefix(provider, allowance.id)
-                        notifications.activeNotifications
-                            .filter { it.tag?.startsWith(prefix) == true }
-                            .forEach { notifications.cancel(it.tag, it.id) }
-                        val staleKeys = ledger.all.keys.filter { it.startsWith(prefix) }
-                        if (staleKeys.isNotEmpty()) ledger.edit().apply { staleKeys.forEach(::remove) }.apply()
+                if (reading.isRefreshOverdue(now, intervalMinutes)) {
+                    clearLowQuota("${provider.name}/low/")
+                } else {
+                    reading.expiredLowQuotaAllowances(now, intervalMinutes, thresholdPercent).forEach { allowance ->
+                        clearLowQuota(lowQuotaNotificationPrefix(provider, allowance.id))
                     }
                 }
                 reading.lowQuotaAlertAllowances(now, intervalMinutes, thresholdPercent).forEach { allowance ->
@@ -199,6 +194,14 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
             .build()
         notifications.notify(id, 0, notification)
         ledger.edit().putLong(id, ledgerTimestamp).apply()
+    }
+
+    private fun clearLowQuota(prefix: String) {
+        notifications.activeNotifications
+            .filter { it.tag?.startsWith(prefix) == true }
+            .forEach { notifications.cancel(it.tag, it.id) }
+        val staleKeys = ledger.all.keys.filter { it.startsWith(prefix) }
+        if (staleKeys.isNotEmpty()) ledger.edit().apply { staleKeys.forEach(::remove) }.apply()
     }
 
     private fun tag(provider: Provider) = "quota-reset:${provider.name}"

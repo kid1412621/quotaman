@@ -292,12 +292,14 @@ private fun BurnCalendar(
                 val linked = account.grokBillingLinked
                 val status = account.reading?.tokenReportStatus
                 val active = dashboard || linked
-                val connected = account.status == AccountStatus.CONNECTED || account.showingCache
+                val online = account.status == AccountStatus.CONNECTED
                 val noTotals = status == TokenReportStatus.EMPTY && account.grokBillingDates.isEmpty()
                 val needsHelp = !active || noTotals || status == TokenReportStatus.UNREADABLE ||
                     status == TokenReportStatus.UNAVAILABLE
                 val note = when {
-                    !connected -> "Refresh your Grok connection to sync usage."
+                    !online && !account.showingCache -> "Refresh your Grok connection to sync usage."
+                    !online && !linked -> "Refresh to link billing and update usage. Saved totals stay available."
+                    !online -> "Refresh to update usage. Saved totals stay available."
                     !active -> "Link Billing V2 to sync daily tokens for the last 91 days."
                     status == TokenReportStatus.UNREADABLE -> "Couldn’t read Billing V2. Check your billing sign-in."
                     status == TokenReportStatus.UNAVAILABLE -> "Token sync failed. Saved totals are unchanged. Refresh to retry."
@@ -306,8 +308,12 @@ private fun BurnCalendar(
                     else -> null
                 }
                 if (note != null) Text(note, style = MaterialTheme.typography.bodySmall)
-                if (linked || connected && needsHelp) {
-                    TextButton(onClick = onGrokBilling) { Text(if (linked) "Manage billing" else "Link Billing V2") }
+                when (grokBillingAction(account, needsHelp)) {
+                    GrokBillingAction.MANAGE ->
+                        TextButton(onClick = onGrokBilling) { Text("Manage billing") }
+                    GrokBillingAction.LINK ->
+                        TextButton(onClick = onGrokBilling) { Text("Link Billing V2") }
+                    GrokBillingAction.NONE -> Unit
                 }
                 TextButton(onClick = onGrokUsage) { Text("Open Grok usage") }
                 if (windows.none { window -> window.values.any { it != null } }) {
@@ -571,4 +577,12 @@ private fun ColumnScope.BurnChart(
             }
         }
     }
+}
+
+internal enum class GrokBillingAction { LINK, MANAGE, NONE }
+
+internal fun grokBillingAction(account: Account, needsHelp: Boolean): GrokBillingAction = when {
+    account.grokBillingLinked -> GrokBillingAction.MANAGE
+    account.status == AccountStatus.CONNECTED && needsHelp -> GrokBillingAction.LINK
+    else -> GrokBillingAction.NONE
 }

@@ -106,13 +106,34 @@ data class Reading(
     ): List<Allowance> {
         if (isRefreshOverdue(now, intervalMinutes)) return emptyList()
         return allowances.filter { allowance ->
-            val reset = allowance.resetsAt
-            val status = allowance.quotaStatus(lowThresholdPercent)
-            allowance.kind == UsageKind.INCLUDED &&
-                (status == QuotaStatus.LOW || status == QuotaStatus.EXHAUSTED) &&
-                (reset == null || reset > now || reset <= fetchedAt)
+            allowance.kind == UsageKind.INCLUDED && allowance.lowQuotaAlertCurrent(now, fetchedAt, lowThresholdPercent)
         }
     }
+
+    // Notifications for these windows should be cleared. An overdue cache expires every
+    // included window. A fresh cache expires a window that recovered or whose reset passed.
+    fun expiredLowQuotaAllowances(
+        now: Instant,
+        intervalMinutes: Int = 30,
+        lowThresholdPercent: Int = 20,
+    ): List<Allowance> {
+        val included = allowances.filter { it.kind == UsageKind.INCLUDED }
+        if (isRefreshOverdue(now, intervalMinutes)) return included
+        return included.filter { !it.lowQuotaAlertCurrent(now, fetchedAt, lowThresholdPercent) &&
+            (it.quotaStatus(lowThresholdPercent) == QuotaStatus.AVAILABLE ||
+                it.resetsAt?.let { reset -> reset <= now && reset > fetchedAt } == true) }
+    }
+}
+
+private fun Allowance.lowQuotaAlertCurrent(
+    now: Instant,
+    fetchedAt: Instant,
+    lowThresholdPercent: Int,
+): Boolean {
+    val reset = resetsAt
+    val status = quotaStatus(lowThresholdPercent)
+    return (status == QuotaStatus.LOW || status == QuotaStatus.EXHAUSTED) &&
+        (reset == null || reset > now || reset <= fetchedAt)
 }
 
 data class AlertPreferences(val lowQuota: Boolean = false, val resetReminder: Boolean = false)
@@ -132,14 +153,21 @@ data class Account(
     val showingCache: Boolean get() = reading != null && status.isFetchFailure
     val updatesDelayed: Boolean get() = showingCache && consecutiveFailures >= 3
 
-    fun refreshFailed(reason: AccountStatus = AccountStatus.REFRESH_FAILED): Account = copy(
-        status = reason,
-        consecutiveFailures = if (reason.isFetchFailure) consecutiveFailures.coerceIn(0, 2) + 1 else 0,
-    )
+    fun refreshFailed(reason: AccountStatus = AccountStatus.REFRESH_FAILED): Account {
+        // A dropped connection must not turn an auth or billing denial back into cached quota.
+        val next = if (status.isAccessDenial && reason.isFetchFailure) status else reason
+        return copy(
+            status = next,
+            consecutiveFailures = if (next.isFetchFailure) consecutiveFailures.coerceIn(0, 2) + 1 else 0,
+        )
+    }
 }
 
 private val AccountStatus.isFetchFailure: Boolean
     get() = this == AccountStatus.REFRESH_FAILED || this == AccountStatus.METRICS_UNAVAILABLE
+
+private val AccountStatus.isAccessDenial: Boolean
+    get() = this == AccountStatus.SIGN_IN_EXPIRED || this == AccountStatus.BILLING_ACCESS_UNAVAILABLE
 
 enum class ConnectionMethod(val title: String, val description: String, val preference: Int) {
     GROK_DASHBOARD("Grok dashboard", "Sign in through Cursor for model allowances and automatic personal token history.", 1),

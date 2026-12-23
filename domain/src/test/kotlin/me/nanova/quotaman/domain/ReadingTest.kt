@@ -21,6 +21,24 @@ class RefreshCacheTest {
         assertEquals(0, recovered.consecutiveFailures)
         assertFalse(recovered.refreshFailed().updatesDelayed)
     }
+
+    @Test fun networkFailureKeepsAnAccessDenialUntilASuccessfulRefresh() {
+        val reading = Reading(listOf(Allowance("session", "Session", "%", remainingPercent = 75.0)), Instant.EPOCH)
+        val denied = Account(AccountStatus.SIGN_IN_EXPIRED, reading).refreshFailed()
+        assertEquals(AccountStatus.SIGN_IN_EXPIRED, denied.status)
+        assertFalse(denied.showingCache)
+        val state = MonitorState(false, emptyMap(), mapOf(Provider.GROK to denied), emptySet(), emptyMap())
+        assertEquals(QuotaStatus.UNKNOWN, state.quotaStatus(Provider.GROK, Instant.EPOCH))
+        val billing = Account(AccountStatus.BILLING_ACCESS_UNAVAILABLE, reading)
+            .refreshFailed(AccountStatus.METRICS_UNAVAILABLE)
+        assertEquals(AccountStatus.BILLING_ACCESS_UNAVAILABLE, billing.status)
+        assertFalse(billing.showingCache)
+        val recovered = denied.refreshed(reading.copy(fetchedAt = Instant.EPOCH.plusSeconds(60)), java.time.ZoneOffset.UTC)
+        assertEquals(AccountStatus.CONNECTED, recovered.status)
+        assertEquals(reading.copy(fetchedAt = Instant.EPOCH.plusSeconds(60)), recovered.reading)
+        assertEquals(0, recovered.consecutiveFailures)
+        assertTrue(recovered.refreshFailed().showingCache)
+    }
 }
 
 class GeminiAccountTest {
@@ -155,6 +173,18 @@ class ReadingTest {
         val reading = Reading(listOf(missing, past, paid), now)
 
         assertEquals(listOf(missing, past), reading.lowQuotaAlertAllowances(now))
+        assertTrue(reading.lowQuotaAlertAllowances(now.plusSeconds(1800)).isEmpty())
+    }
+
+    @Test fun staleCacheAndPassedResetExpireLowQuotaAlerts() {
+        val reset = now.plusSeconds(60)
+        val low = Allowance("session", "Session", "%", remainingPercent = 10.0, resetsAt = reset)
+        val reading = Reading(listOf(low), now)
+        assertEquals(listOf(low), reading.lowQuotaAlertAllowances(now))
+        assertTrue(reading.expiredLowQuotaAllowances(now).isEmpty())
+        assertTrue(reading.lowQuotaAlertAllowances(reset).isEmpty())
+        assertEquals(listOf(low), reading.expiredLowQuotaAllowances(reset))
+        assertEquals(listOf(low), reading.expiredLowQuotaAllowances(now.plusSeconds(1800)))
         assertTrue(reading.lowQuotaAlertAllowances(now.plusSeconds(1800)).isEmpty())
     }
 
