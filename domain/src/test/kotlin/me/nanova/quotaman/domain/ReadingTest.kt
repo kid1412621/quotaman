@@ -188,6 +188,36 @@ class ReadingTest {
         assertTrue(reading.lowQuotaAlertAllowances(now.plusSeconds(1800)).isEmpty())
     }
 
+    @Test fun offlineExpirationKeepsDedupUntilQuotaRecovers() {
+        val reset = now.plusSeconds(3600)
+        val low = Allowance("session", "Session", "%", remainingPercent = 10.0, resetsAt = reset)
+        val reading = Reading(listOf(low), now)
+        assertEquals(30 * 60 * 1000L, reading.lowQuotaTimeoutMillis(now, 30, reset))
+        val soon = now.plusSeconds(60)
+        assertEquals(60_000L, reading.lowQuotaTimeoutMillis(now, 30, soon))
+        assertEquals(30 * 60 * 1000L, reading.lowQuotaTimeoutMillis(now, 30, now.minusSeconds(60)))
+
+        val offline = now.plusSeconds(1800)
+        assertFalse(reading.forgetLowQuotaDedup(low, offline))
+        val posted = mutableSetOf("session/${reset.toEpochMilli()}")
+        fun shouldPost(current: Reading, at: Instant): Boolean {
+            val allowance = current.allowances.single()
+            if (current.forgetLowQuotaDedup(allowance, at)) posted.clear()
+            if (allowance !in current.lowQuotaAlertAllowances(at)) return false
+            val key = "session/${allowance.resetsAt?.toEpochMilli()}"
+            if (key in posted) return false
+            posted += key
+            return true
+        }
+        assertFalse(shouldPost(reading, offline))
+        val reconnected = reading.copy(fetchedAt = offline)
+        assertFalse(shouldPost(reconnected, offline))
+        val recovered = Reading(listOf(low.copy(remainingPercent = 80.0)), offline)
+        assertTrue(recovered.forgetLowQuotaDedup(recovered.allowances.single(), offline))
+        assertFalse(shouldPost(recovered, offline))
+        assertTrue(shouldPost(Reading(listOf(low), offline.plusSeconds(60)), offline.plusSeconds(60)))
+    }
+
     @Test fun doesNotAlertAfterResetUsingAPreResetReading() {
         val reset = now.plusSeconds(60)
         val low = Allowance("session", "Session", "%", remainingPercent = 15.0, resetsAt = reset)

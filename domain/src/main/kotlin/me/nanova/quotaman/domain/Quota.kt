@@ -110,6 +110,25 @@ data class Reading(
         }
     }
 
+    // How long a posted low-quota notification may stay up without another app update.
+    // The system dismisses it at this deadline. Dedup for the same window stays saved.
+    fun lowQuotaTimeoutMillis(now: Instant, intervalMinutes: Int = 30, reset: Instant? = null): Long {
+        val freshness = fetchedAt.plus(Duration.ofMinutes(intervalMinutes.toLong().coerceAtLeast(1)))
+        val deadline = if (reset != null && reset > now && reset > fetchedAt) minOf(freshness, reset) else freshness
+        return Duration.between(now, deadline).toMillis().coerceAtLeast(1)
+    }
+
+    // Overdue and reset-passed windows are dismissed without forgetting that they were sent.
+    // Forgetting is only for a fresh recovery, so the same window can alert again later.
+    fun forgetLowQuotaDedup(
+        allowance: Allowance,
+        now: Instant,
+        intervalMinutes: Int = 30,
+        lowThresholdPercent: Int = 20,
+    ): Boolean = !isRefreshOverdue(now, intervalMinutes) &&
+        allowance.kind == UsageKind.INCLUDED &&
+        allowance.quotaStatus(lowThresholdPercent) == QuotaStatus.AVAILABLE
+
     // Notifications for these windows should be cleared. An overdue cache expires every
     // included window. A fresh cache expires a window that recovered or whose reset passed.
     fun expiredLowQuotaAllowances(

@@ -50,5 +50,9 @@ class BurnCalendarTest {
         assertEquals(GrokBillingAction.LINK, grokBillingAction(online, needsHelp = true))
         assertEquals(GrokBillingAction.NONE, grokBillingAction(online, needsHelp = false))
         assertEquals(GrokBillingAction.NONE, grokBillingAction(Account(AccountStatus.SIGN_IN_EXPIRED), needsHelp = true))
+        val cached = Account(AccountStatus.REFRESH_FAILED, grokBillingLinked = true)
+        assertEquals(GrokBillingAction.MANAGE, grokBillingAction(cached, needsHelp = true))
+        assertEquals(false, canLinkGrokBilling(cached))
+        assertEquals(true, canLinkGrokBilling(online))
     }
 }

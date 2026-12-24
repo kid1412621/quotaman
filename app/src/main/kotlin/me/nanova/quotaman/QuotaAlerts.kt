@@ -106,10 +106,15 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                 val intervalMinutes = state.settings.refreshIntervalMinutes
                 val thresholdPercent = state.settings.lowQuotaThresholdPercent
                 if (reading.isRefreshOverdue(now, intervalMinutes)) {
-                    clearLowQuota("${provider.name}/low/")
+                    dismissLowQuota("${provider.name}/low/")
                 } else {
                     reading.expiredLowQuotaAllowances(now, intervalMinutes, thresholdPercent).forEach { allowance ->
-                        clearLowQuota(lowQuotaNotificationPrefix(provider, allowance.id))
+                        val prefix = lowQuotaNotificationPrefix(provider, allowance.id)
+                        if (reading.forgetLowQuotaDedup(allowance, now, intervalMinutes, thresholdPercent)) {
+                            clearLowQuota(prefix)
+                        } else {
+                            dismissLowQuota(prefix)
+                        }
                     }
                 }
                 reading.lowQuotaAlertAllowances(now, intervalMinutes, thresholdPercent).forEach { allowance ->
@@ -119,6 +124,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                         "${provider.label} · ${allowance.quotaStatus(thresholdPercent).label.lowercase()}",
                         "${allowance.displayLabel()} · ${allowance.valueText()} remaining",
                         reset?.let { maxOf(it, now).toEpochMilli() } ?: Long.MAX_VALUE,
+                        timeoutMillis = reading.lowQuotaTimeoutMillis(now, intervalMinutes, reset),
                     )
                 }
             }
@@ -175,7 +181,13 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
     }
 
     private fun send(
-        channel: AlertChannel, provider: Provider, key: String, title: String, message: String, ledgerTimestamp: Long,
+        channel: AlertChannel,
+        provider: Provider,
+        key: String,
+        title: String,
+        message: String,
+        ledgerTimestamp: Long,
+        timeoutMillis: Long? = null,
     ) {
         val id = "${provider.name}/$key"
         if (ledger.contains(id) || !notifications.areNotificationsEnabled() || channel.isBlocked(notifications)) return
@@ -191,15 +203,20 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
             .setContentIntent(pendingIntent)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
+            .apply { if (timeoutMillis != null) setTimeoutAfter(timeoutMillis) }
             .build()
         notifications.notify(id, 0, notification)
         ledger.edit().putLong(id, ledgerTimestamp).apply()
     }
 
-    private fun clearLowQuota(prefix: String) {
+    private fun dismissLowQuota(prefix: String) {
         notifications.activeNotifications
             .filter { it.tag?.startsWith(prefix) == true }
             .forEach { notifications.cancel(it.tag, it.id) }
+    }
+
+    private fun clearLowQuota(prefix: String) {
+        dismissLowQuota(prefix)
         val staleKeys = ledger.all.keys.filter { it.startsWith(prefix) }
         if (staleKeys.isNotEmpty()) ledger.edit().apply { staleKeys.forEach(::remove) }.apply()
     }

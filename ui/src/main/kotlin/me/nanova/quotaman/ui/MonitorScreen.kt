@@ -110,7 +110,13 @@ fun MonitorScreen(
     }
     var billingDialog by rememberSaveable { mutableStateOf(false) }
     if (billingDialog) {
-        GrokBillingDialog(viewModel, openApprovalUrl, state.accounts[Provider.GROK]?.grokBillingLinked == true) {
+        val grok = state.accounts[Provider.GROK]
+        GrokBillingDialog(
+            viewModel,
+            openApprovalUrl,
+            linked = grok?.grokBillingLinked == true,
+            canLink = grok?.let(::canLinkGrokBilling) == true,
+        ) {
             billingDialog = false
         }
     }

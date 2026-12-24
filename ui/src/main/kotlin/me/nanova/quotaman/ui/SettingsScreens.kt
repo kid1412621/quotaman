@@ -96,7 +96,11 @@ internal fun SettingsList(content: LazyListScope.() -> Unit) {
 
 @Composable
 internal fun GrokBillingDialog(
-    model: MonitorViewModel, openApprovalUrl: (String) -> Unit, linked: Boolean, dismiss: () -> Unit,
+    model: MonitorViewModel,
+    openApprovalUrl: (String) -> Unit,
+    linked: Boolean,
+    canLink: Boolean,
+    dismiss: () -> Unit,
 ) {
     val connecting by model.connecting.collectAsStateWithLifecycle()
     val progress by model.deviceProgress.collectAsStateWithLifecycle()
@@ -135,6 +139,9 @@ internal fun GrokBillingDialog(
                             model.unlinkGrokBilling()
                             dismiss()
                         }) { Text("Remove billing session") }
+                        if (linked && !canLink) {
+                            Text("Refresh Grok before linking billing again. You can still remove the saved session.")
+                        }
                         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
                 }
@@ -143,7 +150,7 @@ internal fun GrokBillingDialog(
         confirmButton = {
             if (approval != null) {
                 TextButton(onClick = { openApprovalUrl(approval.verificationUrl) }) { Text("Open browser") }
-            } else if (!connecting) {
+            } else if (!connecting && canLink) {
                 TextButton(onClick = {
                     opened = false
                     model.linkGrokBilling()

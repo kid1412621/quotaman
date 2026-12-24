@@ -586,3 +586,5 @@ internal fun grokBillingAction(account: Account, needsHelp: Boolean): GrokBillin
     account.status == AccountStatus.CONNECTED && needsHelp -> GrokBillingAction.LINK
     else -> GrokBillingAction.NONE
 }
+
+internal fun canLinkGrokBilling(account: Account) = account.status == AccountStatus.CONNECTED
