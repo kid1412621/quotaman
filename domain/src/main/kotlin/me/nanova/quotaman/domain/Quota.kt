@@ -146,11 +146,12 @@ data class Reading(
 
 enum class LowQuotaNotice { POST, UPDATE, SUPPRESS }
 
-// A visible notification for the same window is refreshed in place. One the user
-// dismissed, or that already timed out, stays suppressed until the quota recovers.
-fun lowQuotaNotice(recorded: Boolean, visible: Boolean): LowQuotaNotice = when {
+// A visible quota alert is refreshed in place. Reset reminders are one-time:
+// renew is false, so a recorded reminder stays suppressed even while it is visible.
+// A dismissed or timed-out quota alert also stays suppressed until the quota recovers.
+fun lowQuotaNotice(recorded: Boolean, visible: Boolean, renew: Boolean = true): LowQuotaNotice = when {
     !recorded -> LowQuotaNotice.POST
-    visible -> LowQuotaNotice.UPDATE
+    renew && visible -> LowQuotaNotice.UPDATE
     else -> LowQuotaNotice.SUPPRESS
 }
 

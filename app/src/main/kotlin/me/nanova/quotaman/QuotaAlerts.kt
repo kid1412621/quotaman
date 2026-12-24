@@ -135,7 +135,10 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                 val reset = allowance.resetsAt ?: return@windows
                 val id = windowKey(allowance, reset)
                 if (reset <= now) {
-                    if (reading.fetchedAt < reset && now.toEpochMilli() - reset.toEpochMilli() <= TimeUnit.HOURS.toMillis(12)) {
+                    val recorded = ledger.contains("${provider.name}/reset/${allowance.id}/${reset.toEpochMilli()}")
+                    if (!recorded && reading.fetchedAt < reset &&
+                        now.toEpochMilli() - reset.toEpochMilli() <= TimeUnit.HOURS.toMillis(12)
+                    ) {
                         sendReset(provider, allowance, reset.toEpochMilli(), state.settings)
                     }
                     return@windows
@@ -194,7 +197,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
         val id = "${provider.name}/$key"
         if (!notifications.areNotificationsEnabled() || channel.isBlocked(notifications)) return
         val visible = notifications.activeNotifications.any { it.tag == id && it.id == 0 }
-        val notice = lowQuotaNotice(ledger.contains(id), visible)
+        val notice = lowQuotaNotice(ledger.contains(id), visible, renew = channel == AlertChannel.QUOTA)
         if (notice == LowQuotaNotice.SUPPRESS) return
         val link = Intent(context, MainActivity::class.java).putExtra(PROVIDER_EXTRA, provider.name)
         val pendingIntent = PendingIntent.getActivity(

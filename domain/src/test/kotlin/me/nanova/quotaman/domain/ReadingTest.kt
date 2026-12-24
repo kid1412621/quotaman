@@ -226,6 +226,8 @@ class ReadingTest {
         assertEquals(LowQuotaNotice.POST, lowQuotaNotice(recorded = false, visible = false))
         assertEquals(LowQuotaNotice.UPDATE, lowQuotaNotice(recorded = true, visible = true))
         assertEquals(LowQuotaNotice.SUPPRESS, lowQuotaNotice(recorded = true, visible = false))
+        assertEquals(LowQuotaNotice.SUPPRESS, lowQuotaNotice(recorded = true, visible = true, renew = false))
+        assertEquals(LowQuotaNotice.POST, lowQuotaNotice(recorded = false, visible = false, renew = false))
         assertEquals(listOf("session"), fresh.lowQuotaAlertAllowances(later).map { it.id })
         assertEquals(0.0, fresh.lowQuotaAlertAllowances(later).single().remainingPercent)
         val renewed = fresh.lowQuotaTimeoutMillis(later, 30, reset)
