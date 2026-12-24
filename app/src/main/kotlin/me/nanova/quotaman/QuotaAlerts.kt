@@ -19,6 +19,8 @@ import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.QuotaRepository
 import me.nanova.quotaman.domain.QuotaStatus
+import me.nanova.quotaman.domain.LowQuotaNotice
+import me.nanova.quotaman.domain.lowQuotaNotice
 import me.nanova.quotaman.domain.lowQuotaNotificationPrefix
 import me.nanova.quotaman.domain.UsageKind
 import me.nanova.quotaman.ui.AlertChannel
@@ -190,7 +192,10 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
         timeoutMillis: Long? = null,
     ) {
         val id = "${provider.name}/$key"
-        if (ledger.contains(id) || !notifications.areNotificationsEnabled() || channel.isBlocked(notifications)) return
+        if (!notifications.areNotificationsEnabled() || channel.isBlocked(notifications)) return
+        val visible = notifications.activeNotifications.any { it.tag == id && it.id == 0 }
+        val notice = lowQuotaNotice(ledger.contains(id), visible)
+        if (notice == LowQuotaNotice.SUPPRESS) return
         val link = Intent(context, MainActivity::class.java).putExtra(PROVIDER_EXTRA, provider.name)
         val pendingIntent = PendingIntent.getActivity(
             context, provider.ordinal, link, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -203,6 +208,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
             .setContentIntent(pendingIntent)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(notice == LowQuotaNotice.UPDATE)
             .apply { if (timeoutMillis != null) setTimeoutAfter(timeoutMillis) }
             .build()
         notifications.notify(id, 0, notification)

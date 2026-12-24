@@ -218,6 +218,22 @@ class ReadingTest {
         assertTrue(shouldPost(Reading(listOf(low), offline.plusSeconds(60)), offline.plusSeconds(60)))
     }
 
+    @Test fun aFreshReadingUpdatesAVisibleAlertAndExtendsItsDeadline() {
+        val reset = now.plusSeconds(7200)
+        val first = Reading(listOf(Allowance("session", "Session", "%", remainingPercent = 10.0, resetsAt = reset)), now)
+        val later = now.plusSeconds(20 * 60)
+        val fresh = Reading(listOf(Allowance("session", "Session", "%", remainingPercent = 0.0, resetsAt = reset)), later)
+        assertEquals(LowQuotaNotice.POST, lowQuotaNotice(recorded = false, visible = false))
+        assertEquals(LowQuotaNotice.UPDATE, lowQuotaNotice(recorded = true, visible = true))
+        assertEquals(LowQuotaNotice.SUPPRESS, lowQuotaNotice(recorded = true, visible = false))
+        assertEquals(listOf("session"), fresh.lowQuotaAlertAllowances(later).map { it.id })
+        assertEquals(0.0, fresh.lowQuotaAlertAllowances(later).single().remainingPercent)
+        val renewed = fresh.lowQuotaTimeoutMillis(later, 30, reset)
+        assertEquals(30 * 60 * 1000L, renewed)
+        assertTrue(later.plusMillis(renewed).isAfter(now.plusSeconds(30 * 60)))
+        assertEquals(30 * 60 * 1000L, first.lowQuotaTimeoutMillis(now, 30, reset))
+    }
+
     @Test fun doesNotAlertAfterResetUsingAPreResetReading() {
         val reset = now.plusSeconds(60)
         val low = Allowance("session", "Session", "%", remainingPercent = 15.0, resetsAt = reset)
