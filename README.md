@@ -2,7 +2,7 @@
 
 Quotaman helps you decide which AI coding tool to use next. It opens in demo mode with six providers. Turn demo mode off in **Settings** or connect a provider to see live data.
 
-- **Quota** shows current limits and reset times. Tap a provider to inspect every window and choose which ones appear on its card. The tightest included limit determines readiness even if you hide that window. Stale readings and failed connections count as unknown. If a refresh fails, the app and widgets keep showing the last saved values. After three consecutive fetch failures for a provider, **Updates delayed** appears until the next successful refresh. Pull down to retry.
+- **Quota** shows current limits and reset times. Tap a provider to inspect every window and choose which ones appear on its card. The tightest included limit determines readiness even if you hide that window. Stale readings, expired sign-in, and billing failures count as unknown. A lost connection keeps the last saved values in force until that reading is stale. After three consecutive fetch failures for a provider, **Updates delayed** appears until the next successful refresh. Pull down to retry.
 - **Burn** shows usage history for the same providers in the same order. **View burn history** in quota details jumps to that provider’s history. Back returns to its limits.
 - **Providers** manages real connections and notifications, including while demo mode is on. Quotaman supports one connection per provider.
 
@@ -72,7 +72,7 @@ Choose **Connect** in Providers to see the available sign-in methods. When a pro
 
 Codex, Claude, Gemini, and Antigravity reuse a web session or a public CLI OAuth client. Copilot uses GitHub’s device flow or a personal access token. Those pages and tokens can change without notice, so a saved sign-in can stop returning quota until you connect again.
 
-Tokens and in-app web sessions are encrypted with Android Keystore-backed AES-GCM before they are persisted. Existing encrypted credentials still work, and the app identifies their original sign-in method where possible. Last successful readings stay on-device and visible after a failed refresh. The dashboard and widget use the same model and freshness rules. Live readings become stale after 30 minutes or when a reported reset has passed. Enable low-quota alerts and estimated reset reminders separately for each connected provider in Providers. Reset reminders are best effort and depend on a reported or documented reset time. Demo data never schedules notifications.
+Tokens and in-app web sessions are encrypted with Android Keystore-backed AES-GCM before they are persisted. Existing encrypted credentials still work, and the app identifies their original sign-in method where possible. Last successful readings stay on-device after a failed refresh and keep their saved status until they are stale. Daily token history that already arrived is saved even when the quota refresh lost its connection. The dashboard and widget use the same model and freshness rules. Readings become stale after 30 minutes or when a reported reset has passed. Enable low-quota alerts and estimated reset reminders separately for each connected provider in Providers. Reset reminders are best effort and depend on a reported or documented reset time. Demo data never schedules notifications.
 
 ## Live provider validation
 

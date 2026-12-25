@@ -106,13 +106,64 @@ data class Reading(
     ): List<Allowance> {
         if (isRefreshOverdue(now, intervalMinutes)) return emptyList()
         return allowances.filter { allowance ->
-            val reset = allowance.resetsAt
-            val status = allowance.quotaStatus(lowThresholdPercent)
-            allowance.kind == UsageKind.INCLUDED &&
-                (status == QuotaStatus.LOW || status == QuotaStatus.EXHAUSTED) &&
-                (reset == null || reset > now || reset <= fetchedAt)
+            allowance.kind == UsageKind.INCLUDED && allowance.lowQuotaAlertCurrent(now, fetchedAt, lowThresholdPercent)
         }
     }
+
+    // How long a posted low-quota notification may stay up without another app update.
+    // The system dismisses it at this deadline. Dedup for the same window stays saved.
+    fun lowQuotaTimeoutMillis(now: Instant, intervalMinutes: Int = 30, reset: Instant? = null): Long {
+        val freshness = fetchedAt.plus(Duration.ofMinutes(intervalMinutes.toLong().coerceAtLeast(1)))
+        val deadline = if (reset != null && reset > now && reset > fetchedAt) minOf(freshness, reset) else freshness
+        return Duration.between(now, deadline).toMillis().coerceAtLeast(1)
+    }
+
+    // Overdue and reset-passed windows are dismissed without forgetting that they were sent.
+    // Forgetting is only for a fresh recovery, so the same window can alert again later.
+    fun forgetLowQuotaDedup(
+        allowance: Allowance,
+        now: Instant,
+        intervalMinutes: Int = 30,
+        lowThresholdPercent: Int = 20,
+    ): Boolean = !isRefreshOverdue(now, intervalMinutes) &&
+        allowance.kind == UsageKind.INCLUDED &&
+        allowance.quotaStatus(lowThresholdPercent) == QuotaStatus.AVAILABLE
+
+    // Notifications for these windows should be cleared. An overdue cache expires every
+    // included window. A fresh cache expires a window that recovered or whose reset passed.
+    fun expiredLowQuotaAllowances(
+        now: Instant,
+        intervalMinutes: Int = 30,
+        lowThresholdPercent: Int = 20,
+    ): List<Allowance> {
+        val included = allowances.filter { it.kind == UsageKind.INCLUDED }
+        if (isRefreshOverdue(now, intervalMinutes)) return included
+        return included.filter { !it.lowQuotaAlertCurrent(now, fetchedAt, lowThresholdPercent) &&
+            (it.quotaStatus(lowThresholdPercent) == QuotaStatus.AVAILABLE ||
+                it.resetsAt?.let { reset -> reset <= now && reset > fetchedAt } == true) }
+    }
+}
+
+enum class LowQuotaNotice { POST, UPDATE, SUPPRESS }
+
+// A visible quota alert is refreshed in place. Reset reminders are one-time:
+// renew is false, so a recorded reminder stays suppressed even while it is visible.
+// A dismissed or timed-out quota alert also stays suppressed until the quota recovers.
+fun lowQuotaNotice(recorded: Boolean, visible: Boolean, renew: Boolean = true): LowQuotaNotice = when {
+    !recorded -> LowQuotaNotice.POST
+    renew && visible -> LowQuotaNotice.UPDATE
+    else -> LowQuotaNotice.SUPPRESS
+}
+
+private fun Allowance.lowQuotaAlertCurrent(
+    now: Instant,
+    fetchedAt: Instant,
+    lowThresholdPercent: Int,
+): Boolean {
+    val reset = resetsAt
+    val status = quotaStatus(lowThresholdPercent)
+    return (status == QuotaStatus.LOW || status == QuotaStatus.EXHAUSTED) &&
+        (reset == null || reset > now || reset <= fetchedAt)
 }
 
 data class AlertPreferences(val lowQuota: Boolean = false, val resetReminder: Boolean = false)
@@ -132,14 +183,21 @@ data class Account(
     val showingCache: Boolean get() = reading != null && status.isFetchFailure
     val updatesDelayed: Boolean get() = showingCache && consecutiveFailures >= 3
 
-    fun refreshFailed(reason: AccountStatus = AccountStatus.REFRESH_FAILED): Account = copy(
-        status = reason,
-        consecutiveFailures = if (reason.isFetchFailure) consecutiveFailures.coerceIn(0, 2) + 1 else 0,
-    )
+    fun refreshFailed(reason: AccountStatus = AccountStatus.REFRESH_FAILED): Account {
+        // A dropped connection must not turn an auth or billing denial back into cached quota.
+        val next = if (status.isAccessDenial && reason.isFetchFailure) status else reason
+        return copy(
+            status = next,
+            consecutiveFailures = if (next.isFetchFailure) consecutiveFailures.coerceIn(0, 2) + 1 else 0,
+        )
+    }
 }
 
 private val AccountStatus.isFetchFailure: Boolean
     get() = this == AccountStatus.REFRESH_FAILED || this == AccountStatus.METRICS_UNAVAILABLE
+
+private val AccountStatus.isAccessDenial: Boolean
+    get() = this == AccountStatus.SIGN_IN_EXPIRED || this == AccountStatus.BILLING_ACCESS_UNAVAILABLE
 
 enum class ConnectionMethod(val title: String, val description: String, val preference: Int) {
     GROK_DASHBOARD("Grok dashboard", "Sign in through Cursor for model allowances and automatic personal token history.", 1),
@@ -307,8 +365,13 @@ data class MonitorState(
         get() = appOrder.filter { if (demo) it in samples else it in accounts }
 
     // Preview preferences affect what is shown, not whether the account is usable.
+    // A fetch failure keeps the last reading until that reading is stale. Sign-in
+    // and billing failures do not.
     fun quotaStatus(provider: Provider, now: Instant): QuotaStatus {
-        if (!demo && accounts[provider]?.status != AccountStatus.CONNECTED) return QuotaStatus.UNKNOWN
+        val account = accounts[provider]
+        if (!demo && account?.status != AccountStatus.CONNECTED && account?.showingCache != true) {
+            return QuotaStatus.UNKNOWN
+        }
         val current = reading(provider) ?: return QuotaStatus.UNKNOWN
         if (current.isStale(now, settings.refreshIntervalMinutes)) return QuotaStatus.UNKNOWN
         return current.primary?.quotaStatus(settings.lowQuotaThresholdPercent) ?: QuotaStatus.UNKNOWN
@@ -317,7 +380,7 @@ data class MonitorState(
     fun allowanceIsStale(provider: Provider, now: Instant): Boolean {
         if (demo) return false
         val account = accounts[provider] ?: return true
-        if (account.status != AccountStatus.CONNECTED) return true
+        if (account.status != AccountStatus.CONNECTED && !account.showingCache) return true
         val current = reading(provider) ?: return true
         return current.isStale(now, settings.refreshIntervalMinutes)
     }

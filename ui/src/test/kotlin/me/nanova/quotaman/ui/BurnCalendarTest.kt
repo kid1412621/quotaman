@@ -2,6 +2,8 @@ package me.nanova.quotaman.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
+import me.nanova.quotaman.domain.Account
+import me.nanova.quotaman.domain.AccountStatus
 import me.nanova.quotaman.domain.Provider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -38,5 +40,19 @@ class BurnCalendarTest {
         assertNull(grid.burnDayAt(Offset(15f, 210f), 90))
         assertEquals(84, grid.burnDayAt(Offset(375f, 15f), 84))
         assertNull(grid.burnDayAt(Offset(375f, 45f), 84))
+    }
+
+    @Test fun cachedGrokCanUnlinkButCannotStartBillingLink() {
+        val offline = Account(AccountStatus.REFRESH_FAILED)
+        assertEquals(GrokBillingAction.NONE, grokBillingAction(offline, needsHelp = true))
+        assertEquals(GrokBillingAction.MANAGE, grokBillingAction(offline.copy(grokBillingLinked = true), needsHelp = true))
+        val online = Account(AccountStatus.CONNECTED)
+        assertEquals(GrokBillingAction.LINK, grokBillingAction(online, needsHelp = true))
+        assertEquals(GrokBillingAction.NONE, grokBillingAction(online, needsHelp = false))
+        assertEquals(GrokBillingAction.NONE, grokBillingAction(Account(AccountStatus.SIGN_IN_EXPIRED), needsHelp = true))
+        val cached = Account(AccountStatus.REFRESH_FAILED, grokBillingLinked = true)
+        assertEquals(GrokBillingAction.MANAGE, grokBillingAction(cached, needsHelp = true))
+        assertEquals(false, canLinkGrokBilling(cached))
+        assertEquals(true, canLinkGrokBilling(online))
     }
 }

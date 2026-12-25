@@ -21,6 +21,24 @@ class RefreshCacheTest {
         assertEquals(0, recovered.consecutiveFailures)
         assertFalse(recovered.refreshFailed().updatesDelayed)
     }
+
+    @Test fun networkFailureKeepsAnAccessDenialUntilASuccessfulRefresh() {
+        val reading = Reading(listOf(Allowance("session", "Session", "%", remainingPercent = 75.0)), Instant.EPOCH)
+        val denied = Account(AccountStatus.SIGN_IN_EXPIRED, reading).refreshFailed()
+        assertEquals(AccountStatus.SIGN_IN_EXPIRED, denied.status)
+        assertFalse(denied.showingCache)
+        val state = MonitorState(false, emptyMap(), mapOf(Provider.GROK to denied), emptySet(), emptyMap())
+        assertEquals(QuotaStatus.UNKNOWN, state.quotaStatus(Provider.GROK, Instant.EPOCH))
+        val billing = Account(AccountStatus.BILLING_ACCESS_UNAVAILABLE, reading)
+            .refreshFailed(AccountStatus.METRICS_UNAVAILABLE)
+        assertEquals(AccountStatus.BILLING_ACCESS_UNAVAILABLE, billing.status)
+        assertFalse(billing.showingCache)
+        val recovered = denied.refreshed(reading.copy(fetchedAt = Instant.EPOCH.plusSeconds(60)), java.time.ZoneOffset.UTC)
+        assertEquals(AccountStatus.CONNECTED, recovered.status)
+        assertEquals(reading.copy(fetchedAt = Instant.EPOCH.plusSeconds(60)), recovered.reading)
+        assertEquals(0, recovered.consecutiveFailures)
+        assertTrue(recovered.refreshFailed().showingCache)
+    }
 }
 
 class GeminiAccountTest {
@@ -72,6 +90,11 @@ class ReadingTest {
         assertFalse(state.allowanceIsStale(provider, now))
         assertTrue(state.allowanceIsStale(provider, now.plusSeconds(1800)))
         assertTrue(expired.allowanceIsStale(provider, now))
+        val cached = state.copy(accounts = mapOf(provider to account.refreshFailed()))
+        assertEquals(QuotaStatus.LOW, cached.quotaStatus(provider, now))
+        assertFalse(cached.allowanceIsStale(provider, now))
+        assertEquals(QuotaStatus.UNKNOWN, cached.quotaStatus(provider, now.plusSeconds(1800)))
+        assertTrue(cached.allowanceIsStale(provider, now.plusSeconds(1800)))
         assertFalse(state.copy(demo = true).allowanceIsStale(provider, now.plusSeconds(1800)))
     }
 
@@ -151,6 +174,66 @@ class ReadingTest {
 
         assertEquals(listOf(missing, past), reading.lowQuotaAlertAllowances(now))
         assertTrue(reading.lowQuotaAlertAllowances(now.plusSeconds(1800)).isEmpty())
+    }
+
+    @Test fun staleCacheAndPassedResetExpireLowQuotaAlerts() {
+        val reset = now.plusSeconds(60)
+        val low = Allowance("session", "Session", "%", remainingPercent = 10.0, resetsAt = reset)
+        val reading = Reading(listOf(low), now)
+        assertEquals(listOf(low), reading.lowQuotaAlertAllowances(now))
+        assertTrue(reading.expiredLowQuotaAllowances(now).isEmpty())
+        assertTrue(reading.lowQuotaAlertAllowances(reset).isEmpty())
+        assertEquals(listOf(low), reading.expiredLowQuotaAllowances(reset))
+        assertEquals(listOf(low), reading.expiredLowQuotaAllowances(now.plusSeconds(1800)))
+        assertTrue(reading.lowQuotaAlertAllowances(now.plusSeconds(1800)).isEmpty())
+    }
+
+    @Test fun offlineExpirationKeepsDedupUntilQuotaRecovers() {
+        val reset = now.plusSeconds(3600)
+        val low = Allowance("session", "Session", "%", remainingPercent = 10.0, resetsAt = reset)
+        val reading = Reading(listOf(low), now)
+        assertEquals(30 * 60 * 1000L, reading.lowQuotaTimeoutMillis(now, 30, reset))
+        val soon = now.plusSeconds(60)
+        assertEquals(60_000L, reading.lowQuotaTimeoutMillis(now, 30, soon))
+        assertEquals(30 * 60 * 1000L, reading.lowQuotaTimeoutMillis(now, 30, now.minusSeconds(60)))
+
+        val offline = now.plusSeconds(1800)
+        assertFalse(reading.forgetLowQuotaDedup(low, offline))
+        val posted = mutableSetOf("session/${reset.toEpochMilli()}")
+        fun shouldPost(current: Reading, at: Instant): Boolean {
+            val allowance = current.allowances.single()
+            if (current.forgetLowQuotaDedup(allowance, at)) posted.clear()
+            if (allowance !in current.lowQuotaAlertAllowances(at)) return false
+            val key = "session/${allowance.resetsAt?.toEpochMilli()}"
+            if (key in posted) return false
+            posted += key
+            return true
+        }
+        assertFalse(shouldPost(reading, offline))
+        val reconnected = reading.copy(fetchedAt = offline)
+        assertFalse(shouldPost(reconnected, offline))
+        val recovered = Reading(listOf(low.copy(remainingPercent = 80.0)), offline)
+        assertTrue(recovered.forgetLowQuotaDedup(recovered.allowances.single(), offline))
+        assertFalse(shouldPost(recovered, offline))
+        assertTrue(shouldPost(Reading(listOf(low), offline.plusSeconds(60)), offline.plusSeconds(60)))
+    }
+
+    @Test fun aFreshReadingUpdatesAVisibleAlertAndExtendsItsDeadline() {
+        val reset = now.plusSeconds(7200)
+        val first = Reading(listOf(Allowance("session", "Session", "%", remainingPercent = 10.0, resetsAt = reset)), now)
+        val later = now.plusSeconds(20 * 60)
+        val fresh = Reading(listOf(Allowance("session", "Session", "%", remainingPercent = 0.0, resetsAt = reset)), later)
+        assertEquals(LowQuotaNotice.POST, lowQuotaNotice(recorded = false, visible = false))
+        assertEquals(LowQuotaNotice.UPDATE, lowQuotaNotice(recorded = true, visible = true))
+        assertEquals(LowQuotaNotice.SUPPRESS, lowQuotaNotice(recorded = true, visible = false))
+        assertEquals(LowQuotaNotice.SUPPRESS, lowQuotaNotice(recorded = true, visible = true, renew = false))
+        assertEquals(LowQuotaNotice.POST, lowQuotaNotice(recorded = false, visible = false, renew = false))
+        assertEquals(listOf("session"), fresh.lowQuotaAlertAllowances(later).map { it.id })
+        assertEquals(0.0, fresh.lowQuotaAlertAllowances(later).single().remainingPercent)
+        val renewed = fresh.lowQuotaTimeoutMillis(later, 30, reset)
+        assertEquals(30 * 60 * 1000L, renewed)
+        assertTrue(later.plusMillis(renewed).isAfter(now.plusSeconds(30 * 60)))
+        assertEquals(30 * 60 * 1000L, first.lowQuotaTimeoutMillis(now, 30, reset))
     }
 
     @Test fun doesNotAlertAfterResetUsingAPreResetReading() {

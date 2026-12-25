@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Quotaman 0.2.29 (44) keeps saved quota values visible in the app and widgets when refreshes fail. After three consecutive failures, Updates delayed appears for that provider. Pull down to retry. The next successful refresh clears the warning. ($GITHUB_SHA)" \
+            --release-notes "Quotaman 0.2.30 (45) keeps a fresh cached quota in force when the connection drops, including its saved status, alerts, and history that already arrived. The cache counts as unknown once that reading is stale. After three consecutive failures, Updates delayed appears until the next successful refresh. ($GITHUB_SHA)" \
             --non-interactive

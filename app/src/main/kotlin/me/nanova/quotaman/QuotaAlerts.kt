@@ -19,6 +19,8 @@ import me.nanova.quotaman.domain.MonitorState
 import me.nanova.quotaman.domain.Provider
 import me.nanova.quotaman.domain.QuotaRepository
 import me.nanova.quotaman.domain.QuotaStatus
+import me.nanova.quotaman.domain.LowQuotaNotice
+import me.nanova.quotaman.domain.lowQuotaNotice
 import me.nanova.quotaman.domain.lowQuotaNotificationPrefix
 import me.nanova.quotaman.domain.UsageKind
 import me.nanova.quotaman.ui.AlertChannel
@@ -94,26 +96,27 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                     .filter { it.tag?.startsWith("${provider.name}/reset/") == true }
                     .forEach { notifications.cancel(it.tag, it.id) }
             }
-            if (preferences?.lowQuota != true || account.status != AccountStatus.CONNECTED) {
+            val cached = account.status == AccountStatus.CONNECTED || account.showingCache
+            if (preferences?.lowQuota != true || !cached) {
                 notifications.activeNotifications
                     .filter { it.tag?.startsWith("${provider.name}/low/") == true }
                     .forEach { notifications.cancel(it.tag, it.id) }
             }
-            if (account.status != AccountStatus.CONNECTED) return@forEach
+            if (!cached) return@forEach
             val reading = account.reading ?: return@forEach
             if (preferences?.lowQuota == true) {
                 val intervalMinutes = state.settings.refreshIntervalMinutes
                 val thresholdPercent = state.settings.lowQuotaThresholdPercent
-                if (!reading.isRefreshOverdue(now, intervalMinutes)) {
-                    reading.allowances.filter {
-                        it.kind == UsageKind.INCLUDED && it.quotaStatus(thresholdPercent) == QuotaStatus.AVAILABLE
-                    }.forEach { allowance ->
+                if (reading.isRefreshOverdue(now, intervalMinutes)) {
+                    dismissLowQuota("${provider.name}/low/")
+                } else {
+                    reading.expiredLowQuotaAllowances(now, intervalMinutes, thresholdPercent).forEach { allowance ->
                         val prefix = lowQuotaNotificationPrefix(provider, allowance.id)
-                        notifications.activeNotifications
-                            .filter { it.tag?.startsWith(prefix) == true }
-                            .forEach { notifications.cancel(it.tag, it.id) }
-                        val staleKeys = ledger.all.keys.filter { it.startsWith(prefix) }
-                        if (staleKeys.isNotEmpty()) ledger.edit().apply { staleKeys.forEach(::remove) }.apply()
+                        if (reading.forgetLowQuotaDedup(allowance, now, intervalMinutes, thresholdPercent)) {
+                            clearLowQuota(prefix)
+                        } else {
+                            dismissLowQuota(prefix)
+                        }
                     }
                 }
                 reading.lowQuotaAlertAllowances(now, intervalMinutes, thresholdPercent).forEach { allowance ->
@@ -123,6 +126,7 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                         "${provider.label} · ${allowance.quotaStatus(thresholdPercent).label.lowercase()}",
                         "${allowance.displayLabel()} · ${allowance.valueText()} remaining",
                         reset?.let { maxOf(it, now).toEpochMilli() } ?: Long.MAX_VALUE,
+                        timeoutMillis = reading.lowQuotaTimeoutMillis(now, intervalMinutes, reset),
                     )
                 }
             }
@@ -131,7 +135,10 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
                 val reset = allowance.resetsAt ?: return@windows
                 val id = windowKey(allowance, reset)
                 if (reset <= now) {
-                    if (reading.fetchedAt < reset && now.toEpochMilli() - reset.toEpochMilli() <= TimeUnit.HOURS.toMillis(12)) {
+                    val recorded = ledger.contains("${provider.name}/reset/${allowance.id}/${reset.toEpochMilli()}")
+                    if (!recorded && reading.fetchedAt < reset &&
+                        now.toEpochMilli() - reset.toEpochMilli() <= TimeUnit.HOURS.toMillis(12)
+                    ) {
                         sendReset(provider, allowance, reset.toEpochMilli(), state.settings)
                     }
                     return@windows
@@ -179,10 +186,19 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
     }
 
     private fun send(
-        channel: AlertChannel, provider: Provider, key: String, title: String, message: String, ledgerTimestamp: Long,
+        channel: AlertChannel,
+        provider: Provider,
+        key: String,
+        title: String,
+        message: String,
+        ledgerTimestamp: Long,
+        timeoutMillis: Long? = null,
     ) {
         val id = "${provider.name}/$key"
-        if (ledger.contains(id) || !notifications.areNotificationsEnabled() || channel.isBlocked(notifications)) return
+        if (!notifications.areNotificationsEnabled() || channel.isBlocked(notifications)) return
+        val visible = notifications.activeNotifications.any { it.tag == id && it.id == 0 }
+        val notice = lowQuotaNotice(ledger.contains(id), visible, renew = channel == AlertChannel.QUOTA)
+        if (notice == LowQuotaNotice.SUPPRESS) return
         val link = Intent(context, MainActivity::class.java).putExtra(PROVIDER_EXTRA, provider.name)
         val pendingIntent = PendingIntent.getActivity(
             context, provider.ordinal, link, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -195,9 +211,23 @@ class QuotaAlerts(private val context: Context, private val repository: QuotaRep
             .setContentIntent(pendingIntent)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(notice == LowQuotaNotice.UPDATE)
+            .apply { if (timeoutMillis != null) setTimeoutAfter(timeoutMillis) }
             .build()
         notifications.notify(id, 0, notification)
         ledger.edit().putLong(id, ledgerTimestamp).apply()
+    }
+
+    private fun dismissLowQuota(prefix: String) {
+        notifications.activeNotifications
+            .filter { it.tag?.startsWith(prefix) == true }
+            .forEach { notifications.cancel(it.tag, it.id) }
+    }
+
+    private fun clearLowQuota(prefix: String) {
+        dismissLowQuota(prefix)
+        val staleKeys = ledger.all.keys.filter { it.startsWith(prefix) }
+        if (staleKeys.isNotEmpty()) ledger.edit().apply { staleKeys.forEach(::remove) }.apply()
     }
 
     private fun tag(provider: Provider) = "quota-reset:${provider.name}"

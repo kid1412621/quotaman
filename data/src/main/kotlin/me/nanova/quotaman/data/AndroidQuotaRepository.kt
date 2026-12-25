@@ -388,8 +388,15 @@ class AndroidQuotaRepository(
         return account.copy(codexModels = codexModels.updated(result.codexModels, today))
     }
 
-    private fun liveGrok(): Account? = state.value.takeUnless { it.demo }?.accounts?.get(Provider.GROK)
-        ?.takeIf { it.status == AccountStatus.CONNECTED }
+    private fun liveGrok(): Account? = grokAccount()?.takeIf { it.status == AccountStatus.CONNECTED }
+
+    // Quota refresh can fail while a billing history request is already in flight.
+    // Keep that result; only a real sign-out drops it.
+    private fun grokAccount(): Account? = state.value.takeUnless { it.demo }?.accounts?.get(Provider.GROK)
+
+    private fun grokForHistory(): Account? = grokAccount()?.takeIf {
+        it.status == AccountStatus.CONNECTED || it.showingCache
+    }
 
     override suspend fun linkGrokBilling(
         onProgress: (DeviceSignInProgress) -> Unit,
@@ -462,7 +469,7 @@ class AndroidQuotaRepository(
     }
 
     fun needsGrokHistory(): Boolean {
-        val account = liveGrok() ?: return false
+        val account = grokForHistory() ?: return false
         if (!account.grokBillingLinked && account.connectionMethod != ConnectionMethod.GROK_DASHBOARD) return false
         val fetched = account.reading?.fetchedAt ?: return false
         if (account.needsModelBackfill()) return true
@@ -474,7 +481,7 @@ class AndroidQuotaRepository(
         val lock = locks.getValue(provider)
         val sync = lock.withLock {
             if (!needsGrokHistory()) return@withContext true
-            val account = liveGrok() ?: return@withContext true
+            val account = grokForHistory() ?: return@withContext true
             val credential = accounts.credential(provider) ?: return@withContext true
             GrokHistorySync(connectionAttempts.getValue(provider), credential, account.grokHistoryAt, account.needsModelBackfill())
         }
@@ -490,7 +497,7 @@ class AndroidQuotaRepository(
             val token = if (session != null && session.needsRenewal(now)) {
                 // Serialize refresh-token rotation with quota refresh, unlink and account changes.
                 lock.withLock {
-                    val account = liveGrok() ?: return@withContext true
+                    val account = grokForHistory() ?: return@withContext !needsGrokHistory()
                     if (connectionAttempts[provider] != attempt) return@withContext !needsGrokHistory()
                     val current = accounts.credential(provider) ?: return@withContext true
                     val latest = current.grokBillingSession ?: throw GrokBillingAuthRequired()
@@ -513,7 +520,7 @@ class AndroidQuotaRepository(
         }
         lock.withLock {
             coroutineContext.ensureActive()
-            val account = liveGrok() ?: return@withContext true
+            val account = grokForHistory() ?: return@withContext !needsGrokHistory()
             if (connectionAttempts[provider] != attempt || account.grokHistoryAt != previous) {
                 return@withContext !needsGrokHistory()
             }
@@ -542,7 +549,7 @@ class AndroidQuotaRepository(
     }
 
     private fun liveCopilot(): Account? = state.value.takeUnless { it.demo }?.accounts?.get(Provider.COPILOT)
-        ?.takeIf { it.status == AccountStatus.CONNECTED }
+        ?.takeIf { it.status == AccountStatus.CONNECTED || it.showingCache }
 
     fun needsCopilotHistory() = !liveCopilot()?.pendingCopilotDates(clock.instant()).isNullOrEmpty()
 
