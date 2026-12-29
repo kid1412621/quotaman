@@ -1,25 +1,26 @@
 package me.nanova.quotaman.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import me.nanova.quotaman.ui.theme.MdSpacing
 import me.nanova.quotaman.domain.CodexModelHistory
 import me.nanova.quotaman.domain.ModelBurn
 import me.nanova.quotaman.domain.MonitorState
@@ -30,6 +31,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun CodexModelBreakdown(
     history: CodexModelHistory,
@@ -41,14 +43,14 @@ internal fun CodexModelBreakdown(
     val rows = history.rows(date)
     val formatter = DateTimeFormatter.ofPattern("MMM d")
     val colors = MaterialTheme.colorScheme
-    HorizontalDivider()
+    Spacer(Modifier.height(MdSpacing.xxs))
     Text("Model activity · ${date.format(formatter)}", style = MaterialTheme.typography.titleSmall)
     if (rows.isEmpty()) {
         val latest = (history.usage.keys + history.turns.keys).filter { it in start..today }.maxOrNull()
         Text("No model activity reported for this day.", style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant)
         if (latest != null && latest != date) {
-            TextButton(onClick = { onSelect(latest) }) {
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = { onSelect(latest) }) {
                 Text("Latest model activity · ${latest.format(formatter)}")
             }
         }
@@ -71,10 +73,13 @@ internal fun CodexModelBreakdown(
                 Text(listOfNotNull(label, turns).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
             }
             row.share?.let { share ->
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50))
-                    .background(colors.surfaceContainerHighest)) {
-                    Box(Modifier.fillMaxWidth(share.toFloat()).height(6.dp).background(accent, RoundedCornerShape(50)))
-                }
+                LinearProgressIndicator(
+                    progress = { share.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                    color = accent,
+                    trackColor = colors.surfaceContainerHighest,
+                    strokeCap = StrokeCap.Round,
+                )
             }
         }
     }
@@ -150,16 +155,13 @@ internal fun ModelBurnBars(rows: List<ModelBurn>) {
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
-                Row(
-                    Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                ) {
-                    Box(
-                        Modifier.fillMaxWidth((row.tokens / peak).toFloat().coerceIn(0.02f, 1f))
-                            .height(10.dp)
-                            .background(accent, RoundedCornerShape(50)),
-                    )
-                }
+                LinearProgressIndicator(
+                    progress = { (row.tokens / peak).toFloat().coerceIn(0.02f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(10.dp),
+                    color = accent,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    strokeCap = StrokeCap.Round,
+                )
             }
         }
     }

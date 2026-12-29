@@ -6,11 +6,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -25,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import me.nanova.quotaman.domain.Account
@@ -34,7 +34,7 @@ import me.nanova.quotaman.domain.ProviderAccess
 import me.nanova.quotaman.domain.QuotaDateFormat
 import me.nanova.quotaman.ui.theme.MdSpacing
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ConnectionSheet(
     provider: Provider,
@@ -98,45 +98,78 @@ internal fun ConnectionSheet(
                     }
                 }
             }
-            if (managing) {
-                if (currentOption != null) {
-                    ConnectionRow("Reauthenticate", R.drawable.ic_connection_code, enabled = !connecting) {
-                        onChoose(currentOption.method)
+            val primaryRows = buildList<@Composable (Shape) -> Unit> {
+                if (managing) {
+                    if (currentOption != null) {
+                        add { shape ->
+                            ConnectionRow("Reauthenticate", R.drawable.ic_connection_code, enabled = !connecting, shape = shape) {
+                                onChoose(currentOption.method)
+                            }
+                        }
+                    }
+                    if (options.any { it.method != current }) {
+                        add { shape ->
+                            ConnectionRow(
+                                title = if (current == null) "Choose connection method" else "Switch connection method",
+                                icon = R.drawable.ic_connection_switch,
+                                enabled = !connecting,
+                                shape = shape,
+                                onClick = onSwitch,
+                            )
+                        }
+                    }
+                } else {
+                    options.forEach { option ->
+                        val notes = listOfNotNull(
+                            option.method.description,
+                            option.instructions,
+                            "Current method".takeIf { option.method == current },
+                        )
+                        add { shape ->
+                            ConnectionRow(
+                                title = option.method.title,
+                                recommended = option.method == recommended,
+                                icon = when (option.method) {
+                                    ConnectionMethod.BROWSER_OAUTH, ConnectionMethod.GROK_DASHBOARD -> R.drawable.ic_connection_external
+                                    ConnectionMethod.WEB_SESSION -> R.drawable.ic_connection_phone
+                                    ConnectionMethod.DEVICE_CODE -> R.drawable.ic_connection_code
+                                    ConnectionMethod.PERSONAL_ACCESS_TOKEN -> R.drawable.ic_connection_key
+                                },
+                                supportingText = notes.joinToString("\n"),
+                                enabled = !connecting,
+                                shape = shape,
+                            ) { onChoose(option.method) }
+                        }
                     }
                 }
-                if (options.any { it.method != current }) {
-                    ConnectionRow(
-                        title = if (current == null) "Choose connection method" else "Switch connection method",
-                        icon = R.drawable.ic_connection_switch,
-                        enabled = !connecting,
-                        onClick = onSwitch,
-                    )
-                }
-            } else {
-                options.forEach { option ->
-                    val notes = listOfNotNull(
-                        option.method.description,
-                        option.instructions,
-                        "Current method".takeIf { option.method == current },
-                    )
-                    ConnectionRow(
-                        title = option.method.title,
-                        recommended = option.method == recommended,
-                        icon = when (option.method) {
-                            ConnectionMethod.BROWSER_OAUTH, ConnectionMethod.GROK_DASHBOARD -> R.drawable.ic_connection_external
-                            ConnectionMethod.WEB_SESSION -> R.drawable.ic_connection_phone
-                            ConnectionMethod.DEVICE_CODE -> R.drawable.ic_connection_code
-                            ConnectionMethod.PERSONAL_ACCESS_TOKEN -> R.drawable.ic_connection_key
-                        },
-                        supportingText = notes.joinToString("\n"),
-                        enabled = !connecting,
-                    ) { onChoose(option.method) }
+            }
+            if (primaryRows.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = MdSpacing.sm, vertical = MdSpacing.xxs),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                ) {
+                    primaryRows.forEachIndexed { index, row ->
+                        row(ListItemDefaults.segmentedShapes(index, primaryRows.size).shape)
+                    }
                 }
             }
-            HorizontalDivider(Modifier.padding(horizontal = MdSpacing.md, vertical = MdSpacing.xs))
-            ConnectionRow(access.linkLabel, R.drawable.ic_connection_external, onClick = onOpenUsage)
-            if (managing) {
-                ConnectionRow("Disconnect", R.drawable.ic_connection_disconnect, destructive = true, onClick = onDisconnect)
+            val secondaryRows = buildList<@Composable (Shape) -> Unit> {
+                add { shape ->
+                    ConnectionRow(access.linkLabel, R.drawable.ic_connection_external, shape = shape, onClick = onOpenUsage)
+                }
+                if (managing) {
+                    add { shape ->
+                        ConnectionRow("Disconnect", R.drawable.ic_connection_disconnect, destructive = true, shape = shape, onClick = onDisconnect)
+                    }
+                }
+            }
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = MdSpacing.sm, vertical = MdSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+            ) {
+                secondaryRows.forEachIndexed { index, row ->
+                    row(ListItemDefaults.segmentedShapes(index, secondaryRows.size).shape)
+                }
             }
         }
     }
@@ -151,14 +184,16 @@ private fun ConnectionRow(
     recommended: Boolean = false,
     enabled: Boolean = true,
     destructive: Boolean = false,
+    shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
 ) {
     ListItem(
         onClick = onClick,
         enabled = enabled,
+        shapes = ListItemDefaults.shapes(shape = shape),
         leadingContent = { Icon(painterResource(icon), contentDescription = null) },
         supportingContent = supportingText?.let { { Text(it) } },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         MethodTitle(
             title,
@@ -187,7 +222,7 @@ private fun MethodTitle(
 @Composable
 private fun RecommendedLabel() {
     Surface(
-        shape = RoundedCornerShape(percent = 50),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {

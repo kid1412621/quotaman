@@ -3,6 +3,9 @@ package me.nanova.quotaman.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.*
@@ -242,6 +246,7 @@ private fun codexReportNote(account: Account?, today: LocalDate): String {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun BurnCalendar(
     provider: Provider?,
@@ -268,7 +273,7 @@ private fun BurnCalendar(
             nested -> colors.surfaceContainerLowest
             else -> colors.surfaceContainerLow
         },
-        shape = if (nested) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraLarge,
+        shape = if (nested) RoundedCornerShape(20.dp) else MaterialTheme.shapes.extraLarge,
         header = {
             SectionToggle(
                 title = provider?.label ?: "Overall",
@@ -285,7 +290,6 @@ private fun BurnCalendar(
         },
         showContent = expanded,
     ) {
-        if (!expanded) return@SettingsCard
         val dashboard = account?.connectionMethod == ConnectionMethod.GROK_DASHBOARD
         if (provider == Provider.GROK) {
             if (!demo && account != null) {
@@ -310,19 +314,19 @@ private fun BurnCalendar(
                 if (note != null) Text(note, style = MaterialTheme.typography.bodySmall)
                 when (grokBillingAction(account, needsHelp)) {
                     GrokBillingAction.MANAGE ->
-                        TextButton(onClick = onGrokBilling) { Text("Manage billing") }
+                        TextButton(shapes = ButtonDefaults.shapes(), onClick = onGrokBilling) { Text("Manage billing") }
                     GrokBillingAction.LINK ->
-                        TextButton(onClick = onGrokBilling) { Text("Link Billing V2") }
+                        TextButton(shapes = ButtonDefaults.shapes(), onClick = onGrokBilling) { Text("Link Billing V2") }
                     GrokBillingAction.NONE -> Unit
                 }
-                TextButton(onClick = onGrokUsage) { Text("Open Grok usage") }
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = onGrokUsage) { Text("Open Grok usage") }
                 if (windows.none { window -> window.values.any { it != null } }) {
                     if (!dashboard) Text("Daily quota tracking starts after two comparable refreshes.",
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     return@SettingsCard
                 }
             }
-            HorizontalDivider()
+            Spacer(Modifier.height(MdSpacing.xxs))
         }
         if (windows.isEmpty()) {
             Text(when (provider) {
@@ -368,10 +372,6 @@ private fun BurnCalendar(
                                 contentDescription = item.label
                             })
                         },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colors.primary,
-                            selectedLabelColor = colors.onPrimary,
-                        ),
                     )
                 }
             }
@@ -430,6 +430,7 @@ internal fun IntSize.burnDayAt(point: Offset, last: Int): Int? {
     return (week * 7 + weekday).takeIf { it <= last }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ColumnScope.BurnChart(
     provider: Provider?,
@@ -464,17 +465,32 @@ private fun ColumnScope.BurnChart(
         feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
         return true
     }
+    val summaryEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ select(position - 1) }, enabled = position > 0, modifier = Modifier.semantics { contentDescription = "Previous day" }) {
+        IconButton(
+            { select(position - 1) },
+            enabled = position > 0,
+            shapes = IconButtonDefaults.shapes(),
+            modifier = Modifier.semantics { contentDescription = "Previous day" },
+        ) {
             QuotaIcon("Back")
         }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(date, style = MaterialTheme.typography.labelLarge)
-            AnimatedContent(summary, label = "Daily usage") {
+            AnimatedContent(
+                summary,
+                transitionSpec = { fadeIn(summaryEffects) togetherWith fadeOut(summaryEffects) },
+                label = "Daily usage",
+            ) {
                 Text(it, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             }
         }
-        IconButton({ select(position + 1) }, enabled = position < last, modifier = Modifier.semantics { contentDescription = "Next day" }) {
+        IconButton(
+            { select(position + 1) },
+            enabled = position < last,
+            shapes = IconButtonDefaults.shapes(),
+            modifier = Modifier.semantics { contentDescription = "Next day" },
+        ) {
             QuotaIcon("Next")
         }
     }
@@ -556,14 +572,14 @@ private fun ColumnScope.BurnChart(
     if (window.unit == "tokens" && values[position] == null) {
         val latest = values.indexOfLast { it != null }
         if (latest >= 0) {
-            TextButton(onClick = { select(latest) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = { select(latest) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text("Latest tokens · ${start.plusDays(latest.toLong()).format(formatter)}")
             }
         }
     }
     if (provider == null) {
         var expanded by rememberSaveable { mutableStateOf(false) }
-        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+        TextButton(shapes = ButtonDefaults.shapes(), onClick = { expanded = !expanded }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text(if (expanded) "Hide breakdown" else "Show breakdown")
         }
         if (expanded) window.sources.forEach { (source, days) ->

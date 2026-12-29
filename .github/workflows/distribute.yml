@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Quotaman 0.2.30 (45) keeps a fresh cached quota in force when the connection drops, including its saved status, alerts, and history that already arrived. The cache counts as unknown once that reading is stale. After three consecutive failures, Updates delayed appears until the next successful refresh. ($GITHUB_SHA)" \
+            --release-notes "Quotaman 0.2.31 (46) adds gesture-scrubbed predictive back transitions across Quota, Provider details, and Burn history (including Android 13–15 opt-in) and updates screens for Material 3 Expressive: emphasized typography, expandable navigation rail, active filled icons, segmented lists, button shape morphing, animated collapsible sections, and explicit error colors. ($GITHUB_SHA)" \
             --non-interactive

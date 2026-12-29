@@ -3,6 +3,7 @@ package me.nanova.quotaman.ui.theme
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -47,6 +48,8 @@ private val light = lightColorScheme(
     surfaceContainerLowest = Color.White, surfaceVariant = Color(0xFFE1E5F5),
     onSurfaceVariant = Color(0xFF42475D), outline = Color(0xFF70758C),
     outlineVariant = Color(0xFFC3C8DD), surfaceTint = indigo,
+    error = Color(0xFFBA1A1A), onError = Color.White,
+    errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
     inverseSurface = Color(0xFF2D3145), inverseOnSurface = Color(0xFFF0F2FF),
     primaryFixed = porcelain, primaryFixedDim = Color(0xFFBBC3FF),
     onPrimaryFixed = Color(0xFF10165B), onPrimaryFixedVariant = Color(0xFF2D389A),
@@ -72,6 +75,8 @@ private val dark = darkColorScheme(
     surfaceContainerLowest = Color(0xFF0A0D18), surfaceVariant = Color(0xFF40465D),
     onSurfaceVariant = Color(0xFFC3C8DD), outline = Color(0xFF8D94AF),
     outlineVariant = Color(0xFF434960), surfaceTint = light.inversePrimary,
+    error = Color(0xFFFFB4AB), onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
     inverseSurface = Color(0xFFE5E8FA), inverseOnSurface = Color(0xFF272C40),
     primaryFixed = light.primaryFixed, primaryFixedDim = light.primaryFixedDim,
     onPrimaryFixed = light.onPrimaryFixed, onPrimaryFixedVariant = light.onPrimaryFixedVariant,
@@ -81,20 +86,22 @@ private val dark = darkColorScheme(
     onTertiaryFixed = light.onTertiaryFixed, onTertiaryFixedVariant = light.onTertiaryFixedVariant,
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private val base = Typography()
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private val typography = Typography(
-    displayLarge = base.displayLarge.copy(fontWeight = FontWeight.Black),
-    displayMedium = base.displayMedium.copy(fontWeight = FontWeight.Black),
-    displaySmall = base.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
-    headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
-    headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.Bold),
-    headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Bold),
-    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold),
-    titleMedium = base.titleMedium.copy(fontWeight = FontWeight.Bold),
-    titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    labelLarge = base.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-    labelMedium = base.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-    labelSmall = base.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+    displayLargeEmphasized = base.displayLargeEmphasized.copy(fontWeight = FontWeight.Black),
+    displayMediumEmphasized = base.displayMediumEmphasized.copy(fontWeight = FontWeight.Black),
+    displaySmallEmphasized = base.displaySmallEmphasized.copy(fontWeight = FontWeight.ExtraBold),
+    headlineLargeEmphasized = base.headlineLargeEmphasized.copy(fontWeight = FontWeight.ExtraBold),
+    headlineMediumEmphasized = base.headlineMediumEmphasized.copy(fontWeight = FontWeight.Bold),
+    headlineSmallEmphasized = base.headlineSmallEmphasized.copy(fontWeight = FontWeight.Bold),
+    titleLargeEmphasized = base.titleLargeEmphasized.copy(fontWeight = FontWeight.Bold),
+    titleMediumEmphasized = base.titleMediumEmphasized.copy(fontWeight = FontWeight.Bold),
+    titleSmallEmphasized = base.titleSmallEmphasized.copy(fontWeight = FontWeight.SemiBold),
+    labelLargeEmphasized = base.labelLargeEmphasized.copy(fontWeight = FontWeight.SemiBold),
+    labelMediumEmphasized = base.labelMediumEmphasized.copy(fontWeight = FontWeight.SemiBold),
+    labelSmallEmphasized = base.labelSmallEmphasized.copy(fontWeight = FontWeight.SemiBold),
 )
 
 @Composable

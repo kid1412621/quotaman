@@ -15,9 +15,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -124,7 +125,7 @@ internal fun SessionSignIn(
         }
         if (connecting || (!ready || captured != null) && error == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LoadingIndicator()
+                ContainedLoadingIndicator()
             }
         }
     }
@@ -183,13 +184,13 @@ internal fun OAuthWebSignIn(
         }
         if (connecting || (!ready || url == null) && error == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LoadingIndicator()
+                ContainedLoadingIndicator()
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SignInSheet(
     provider: Provider,
@@ -217,7 +218,7 @@ private fun SignInSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Sign in to ${provider.label}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = onCancel) { Text("Cancel") }
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = onCancel) { Text("Cancel") }
             }
             Box(Modifier.fillMaxWidth().weight(1f), content = content)
             if (error != null) {
@@ -226,7 +227,7 @@ private fun SignInSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                    if (retry != null) TextButton(onClick = retry) { Text("Try again") }
+                    if (retry != null) TextButton(shapes = ButtonDefaults.shapes(), onClick = retry) { Text("Try again") }
                 }
             }
         }

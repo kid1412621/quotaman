@@ -6,9 +6,15 @@ import android.content.ClipData
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Canvas
@@ -36,7 +42,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -94,6 +104,7 @@ internal fun SettingsList(content: LazyListScope.() -> Unit) {
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun GrokBillingDialog(
     model: MonitorViewModel,
@@ -135,7 +146,7 @@ internal fun GrokBillingDialog(
                     else -> {
                         Text("Sign in through Cursor with the same personal Grok account. Quotaman checks that the accounts match and syncs up to 91 days of daily tokens.")
                         Text("Quotaman encrypts this session on your device and renews it automatically when possible. Your quota sign-in stays connected.")
-                        if (linked) TextButton(onClick = {
+                        if (linked) TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                             model.unlinkGrokBilling()
                             dismiss()
                         }) { Text("Remove billing session") }
@@ -149,15 +160,15 @@ internal fun GrokBillingDialog(
         },
         confirmButton = {
             if (approval != null) {
-                TextButton(onClick = { openApprovalUrl(approval.verificationUrl) }) { Text("Open browser") }
+                Button(shapes = ButtonDefaults.shapes(), onClick = { openApprovalUrl(approval.verificationUrl) }) { Text("Open browser") }
             } else if (!connecting && canLink) {
-                TextButton(onClick = {
+                Button(shapes = ButtonDefaults.shapes(), onClick = {
                     opened = false
                     model.linkGrokBilling()
                 }) { Text(if (linked) "Link again" else "Sign in") }
             }
         },
-        dismissButton = { TextButton(onClick = close) { Text(if (connecting) "Cancel" else "Close") } },
+        dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = close) { Text(if (connecting) "Cancel" else "Close") } },
     )
 }
 
@@ -204,7 +215,6 @@ internal fun AccountsScreen(
         }
     }
     SettingsList {
-        item { SectionTitle("Providers") }
         if (state.demo) {
             item {
                 Text(
@@ -215,14 +225,9 @@ internal fun AccountsScreen(
             }
         }
         val (saved, available) = state.appOrder.partition { it in state.accounts }
-        val providers = saved + available
-        items(providers.size, key = { providers[it].name }) { index ->
-            val provider = providers[index]
+        val renderProvider: @Composable (Provider) -> Unit = { provider ->
             val account = state.accounts[provider]
             val providerAccess = access.getValue(provider)
-            if (index == saved.size && saved.isNotEmpty()) {
-                Text("Add a provider", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = MdSpacing.xs))
-            }
             SettingsCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProviderMark(provider)
@@ -267,7 +272,7 @@ internal fun AccountsScreen(
                             if (enabled) requestNotifications(channel)
                         }
                         if (checked && (appBlocked || channel in blockedChannels)) {
-                            TextButton(onClick = {
+                            TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                                 val intent = if (appBlocked) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                 else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                                     .putExtra(Settings.EXTRA_CHANNEL_ID, channel.id)
@@ -287,6 +292,17 @@ internal fun AccountsScreen(
                 }
             }
         }
+        items(saved.size, key = { saved[it].name }) { renderProvider(saved[it]) }
+        if (saved.isNotEmpty() && available.isNotEmpty()) {
+            item(key = "add-provider-header") {
+                Text(
+                    "Add a provider",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(top = MdSpacing.xs).semantics { heading() },
+                )
+            }
+        }
+        items(available.size, key = { available[it].name }) { renderProvider(available[it]) }
     }
     connectProvider?.takeIf { connectionMethod == null }?.let { provider ->
         val providerAccess = access.getValue(provider)
@@ -390,6 +406,7 @@ internal fun AccountsScreen(
                             enabled = !connecting,
                             label = { Text("Sign-in code") },
                             trailingIcon = { PasteButton(!connecting) { browserCode.value = it } },
+                            shape = MaterialTheme.shapes.large,
                             singleLine = true,
                         )
                         TextButton(
@@ -639,7 +656,7 @@ internal fun WidgetSettings(
                                             QuotaCircularProgress(
                                                 progress = fraction,
                                                 color = usageColor,
-                                                trackColor = colors.surfaceVariant,
+                                                trackColor = colors.surfaceContainerHighest,
                                                 size = 44.dp * settings.quotaTextSize.scale.coerceAtMost(1.25f),
                                                 strokeWidth = 4.dp,
                                                 labelStyle = MaterialTheme.typography.labelSmall.scaleQuotaText(settings),
@@ -656,7 +673,7 @@ internal fun WidgetSettings(
                                                 progress = it,
                                                 style = settings.widgetProgressStyle,
                                                 color = usageColor,
-                                                trackColor = colors.surfaceVariant,
+                                                trackColor = colors.surfaceContainerHighest,
                                                 height = 12.dp * settings.quotaTextSize.scale,
                                             )
                                         }
@@ -743,7 +760,6 @@ internal fun PreferencesScreen(state: MonitorState, model: MonitorViewModel, app
     var showLicenses by rememberSaveable { mutableStateOf(false) }
 
     SettingsList {
-        item { SectionTitle("Settings") }
         item {
             SettingsCard {
                 Text("Appearance", style = MaterialTheme.typography.titleLarge)
@@ -756,10 +772,7 @@ internal fun PreferencesScreen(state: MonitorState, model: MonitorViewModel, app
                     model.updateSettings { it.copy(themeMode = mode) }
                 }
                 if (Build.VERSION.SDK_INT >= 31) {
-                    HorizontalDivider(
-                        Modifier.padding(vertical = MdSpacing.xxs),
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
+                    Spacer(Modifier.height(MdSpacing.xxs))
                     Toggle(
                         label = "Dynamic color",
                         description = "Adapt surface and accent colors to your wallpaper.",
@@ -814,10 +827,7 @@ internal fun PreferencesScreen(state: MonitorState, model: MonitorViewModel, app
                     description = "Notify at the estimated reset time only when remaining quota is at or below the low-quota threshold.",
                     checked = settings.resetReminderOnlyWhenLow,
                 ) { enabled -> model.updateSettings { it.copy(resetReminderOnlyWhenLow = enabled) } }
-                HorizontalDivider(
-                    Modifier.padding(vertical = MdSpacing.xxs),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
+                Spacer(Modifier.height(MdSpacing.xxs))
                 Toggle(
                     label = "Demo mode",
                     description = "Preview sample readings in the app and widget.",
@@ -861,6 +871,7 @@ internal fun PreferencesScreen(state: MonitorState, model: MonitorViewModel, app
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun <T> ConnectedChoices(
     choices: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit,
@@ -891,23 +902,30 @@ private fun <T> ConnectedChoices(
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
                 contentPadding = PaddingValues(horizontal = MdSpacing.xs, vertical = MdSpacing.xxs),
-            ) { Text(label(choice)) }
+            ) { Text(label(choice), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun <T> DisplayChoice(title: String, selected: T, choices: List<T>, label: (T) -> String, onSelect: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "Choice expand",
+    )
     Box {
         ListItem(
             onClick = { expanded = true },
+            shapes = ListItemDefaults.shapes(shape = MaterialTheme.shapes.medium),
             modifier = Modifier.fillMaxWidth().semantics {
                 stateDescription = if (expanded) "Expanded" else "Collapsed"
             },
             supportingContent = { Text(label(selected)) },
-            trailingContent = { Chevron() },
+            trailingContent = { Chevron(Modifier.graphicsLayer { rotationZ = rotation }) },
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         ) { Text(title) }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -1071,13 +1089,16 @@ private fun OrderButton(provider: Provider, earlier: Boolean, enabled: Boolean, 
 private fun Chevron(modifier: Modifier = Modifier) {
     val color = LocalContentColor.current
     Canvas(modifier.size(20.dp)) {
-        val tip = Offset(size.width / 2, size.height * .67f)
-        val end = size.height * .33f
-        drawLine(color, Offset(size.width * .18f, end), tip, 2.dp.toPx(), StrokeCap.Round)
-        drawLine(color, tip, Offset(size.width * .82f, end), 2.dp.toPx(), StrokeCap.Round)
+        val path = Path().apply {
+            moveTo(size.width * .18f, size.height * .33f)
+            lineTo(size.width / 2f, size.height * .67f)
+            lineTo(size.width * .82f, size.height * .33f)
+        }
+        drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SettingsCard(
     containerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1086,10 +1107,16 @@ internal fun SettingsCard(
     showContent: Boolean = true,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
+    val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val sizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntSize>()
     Surface(color = containerColor, shape = shape) {
         Column(Modifier.fillMaxWidth()) {
             header?.invoke()
-            if (header == null || showContent) {
+            AnimatedVisibility(
+                visible = header == null || showContent,
+                enter = fadeIn(effectsSpec) + expandVertically(sizeSpec),
+                exit = fadeOut(effectsSpec) + shrinkVertically(sizeSpec),
+            ) {
                 Column(
                     Modifier.fillMaxWidth().padding(
                         start = 16.dp,
@@ -1121,7 +1148,8 @@ private fun Toggle(
             haptics.performHapticFeedback(if (value) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
             onChange(value)
         },
-        modifier = Modifier.fillMaxWidth().semantics { role = Role.Switch },
+        shapes = ListItemDefaults.shapes(shape = MaterialTheme.shapes.medium),
+        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).semantics { role = Role.Switch },
         enabled = enabled,
         leadingContent = leadingContent,
         supportingContent = description?.let { { Text(it) } },
@@ -1154,7 +1182,7 @@ private fun BatteryBarsWidgetPreview(state: MonitorState) {
                 }
             }
             val fill = lerp(track, accent, 0.35f)
-            Surface(color = track, contentColor = contentColor, shape = RoundedCornerShape(16.dp)) {
+            Surface(color = track, contentColor = contentColor, shape = MaterialTheme.shapes.medium) {
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).drawBehind {
                         val filledWidth = size.width * progress.coerceIn(0f, 1f)
@@ -1216,7 +1244,7 @@ private fun BatteryWidgetPreview(
                     Surface(
                         modifier = Modifier.weight(1f),
                         color = colors.surface,
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                        shape = MaterialTheme.shapes.large,
                     ) {
                         Column(
                             Modifier.fillMaxWidth().padding(12.dp),
@@ -1226,7 +1254,7 @@ private fun BatteryWidgetPreview(
                             QuotaCircularProgress(
                                 progress = fraction ?: 0f,
                                 color = ringColor,
-                                trackColor = colors.surfaceVariant,
+                                trackColor = colors.surfaceContainerHighest,
                                 size = 54.dp,
                                 strokeWidth = 5.dp,
                                 showPercent = false,
@@ -1275,12 +1303,13 @@ private fun BatteryWidgetPreview(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PasteButton(enabled: Boolean, onPaste: (String) -> Unit) {
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    TextButton(enabled = enabled, onClick = {
+    TextButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = {
         scope.launch {
             val clip = clipboard.getClipEntry()?.clipData
             val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()

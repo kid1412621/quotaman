@@ -41,15 +41,12 @@ internal fun QuotaLinearProgress(
             color = color,
             trackColor = trackColor,
             strokeCap = StrokeCap.Round,
-            drawStopIndicator = {},
         )
         ProgressBarStyle.CURLY -> LinearWavyProgressIndicator(
             progress = { clamped },
             modifier = modifier.fillMaxWidth().height(height),
             color = color,
             trackColor = trackColor,
-            // Material's default flattens the wave near empty and full.
-            amplitude = { 1f },
             waveSpeed = 0.dp,
         )
         ProgressBarStyle.CIRCLE -> Unit
@@ -77,7 +74,6 @@ internal fun QuotaCircularProgress(
             trackColor = trackColor,
             strokeWidth = strokeWidth,
             strokeCap = StrokeCap.Round,
-            gapSize = 3.dp,
         )
         when {
             centerContent != null -> centerContent()

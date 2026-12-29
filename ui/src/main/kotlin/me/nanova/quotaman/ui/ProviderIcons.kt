@@ -2,11 +2,9 @@ package me.nanova.quotaman.ui
 
 import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -67,10 +65,9 @@ internal fun SubscriptionPlanBadge(plan: String) {
 internal fun ProviderMark(provider: Provider) {
     val accent = colorResource(provider.accentRes)
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = accent.copy(alpha = 0.14f),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
         contentColor = accent,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.24f)),
     ) {
         Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
             Icon(painterResource(provider.iconRes), contentDescription = null, modifier = Modifier.size(22.dp))

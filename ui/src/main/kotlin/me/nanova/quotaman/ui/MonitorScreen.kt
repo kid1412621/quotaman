@@ -1,11 +1,21 @@
 package me.nanova.quotaman.ui
 
-import androidx.activity.compose.BackHandler
+import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import java.time.ZoneId
@@ -26,7 +36,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -39,12 +48,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
@@ -74,6 +90,8 @@ import me.nanova.quotaman.ui.theme.MdSpacing
 import java.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 private val NAV_DESTINATIONS = listOf("Quota", "Burn", "Providers", "Widget", "Settings")
 
@@ -165,13 +183,56 @@ fun MonitorScreen(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    BackHandler(detail != null) { detail = null }
-    BackHandler(tab == "Burn" && returnToQuota != null) {
-        tab = "Quota"
-        detail = returnToQuota
-        returnToQuota = null
+    val selectedProvider = detail
+    val currentRoute = selectedProvider?.name ?: tab
+    val backTargetRoute = when {
+        detail != null -> "Quota"
+        tab == "Burn" && returnToQuota != null -> returnToQuota?.name
+        else -> null
     }
+    val backEventState = rememberNavigationEventState(NavigationEventInfo.None)
+    val transitionState = remember { SeekableTransitionState(currentRoute) }
+    var backSwipeEdge by remember { mutableIntStateOf(NavigationEvent.EDGE_LEFT) }
+    val currentRouteState = rememberUpdatedState(currentRoute)
+    val backTargetState = rememberUpdatedState(backTargetRoute)
+    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val intSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    LaunchedEffect(transitionState) {
+        snapshotFlow {
+            Triple(backEventState.transitionState, currentRouteState.value, backTargetState.value)
+        }.collectLatest { (gesture, route, backTarget) ->
+            when {
+                gesture is NavigationEventTransitionState.InProgress && backTarget != null -> {
+                    backSwipeEdge = gesture.latestEvent.swipeEdge
+                    transitionState.seekTo(
+                        fraction = gesture.latestEvent.progress.coerceIn(0f, 1f),
+                        targetState = backTarget,
+                    )
+                }
+                transitionState.targetState != route || transitionState.currentState != route -> {
+                    transitionState.animateTo(route, animationSpec = spatialSpec)
+                }
+            }
+        }
+    }
+    NavigationBackHandler(
+        state = backEventState,
+        isBackEnabled = backTargetRoute != null,
+        onBackCompleted = {
+            when {
+                detail != null -> detail = null
+                tab == "Burn" && returnToQuota != null -> {
+                    tab = "Quota"
+                    detail = returnToQuota
+                    returnToQuota = null
+                }
+            }
+        },
+    )
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val railState = rememberWideNavigationRailState()
     fun navigate(destination: String) {
         if (destination == "Burn") burnRequest = MonitorLink.Burn(null)
         if (destination != tab) {
@@ -180,26 +241,43 @@ fun MonitorScreen(
             tab = destination
         }
     }
-    val selectedProvider = detail
     val scrollBehavior = key(tab, selectedProvider) { TopAppBarDefaults.exitUntilCollapsedScrollBehavior() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
         Row(Modifier.fillMaxSize()) {
             if (useRail && selectedProvider == null) {
+                val railExpanded = railState.targetValue == WideNavigationRailValue.Expanded
                 WideNavigationRail(
+                    state = railState,
                     colors = WideNavigationRailDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     header = {
-                        QuotamanLogo(Modifier.padding(vertical = MdSpacing.xs).size(44.dp))
+                        Column(
+                            horizontalAlignment = if (railExpanded) Alignment.Start else Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+                            modifier = Modifier.padding(horizontal = MdSpacing.xs, vertical = MdSpacing.xs),
+                        ) {
+                            IconButton(
+                                onClick = { scope.launch { railState.toggle() } },
+                                shapes = IconButtonDefaults.shapes(),
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (railExpanded) "Collapse navigation" else "Expand navigation"
+                                },
+                            ) {
+                                QuotaIcon(if (railExpanded) "Back" else "Menu")
+                            }
+                            QuotamanLogo(Modifier.size(44.dp))
+                        }
                     },
                 ) {
                     NAV_DESTINATIONS.forEach { destination ->
+                        val selected = destination == tab
                         WideNavigationRailItem(
-                            selected = destination == tab,
-                            railExpanded = false,
+                            selected = selected,
+                            railExpanded = railExpanded,
                             onClick = { navigate(destination) },
                             icon = {
-                                if (destination == "Quota") QuotaSymbol() else QuotaIcon(destination)
+                                if (destination == "Quota") QuotaSymbol() else QuotaIcon(destination, filled = selected)
                             },
                             label = { Text(destination) },
                         )
@@ -213,8 +291,15 @@ fun MonitorScreen(
                     MediumFlexibleTopAppBar(
                         scrollBehavior = scrollBehavior,
                         title = {
+                            val title = selectedProvider?.label ?: when (tab) {
+                                "Burn" -> "Burn history"
+                                "Providers" -> "Providers"
+                                "Widget" -> "Widget"
+                                "Settings" -> "Settings"
+                                else -> stringResource(R.string.app_name)
+                            }
                             Text(
-                                selectedProvider?.label ?: if (tab == "Burn") "Burn history" else stringResource(R.string.app_name),
+                                title,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -239,11 +324,12 @@ fun MonitorScreen(
                     if (!useRail && selectedProvider == null) {
                         ShortNavigationBar {
                             NAV_DESTINATIONS.forEach { destination ->
+                                val selected = destination == tab
                                 ShortNavigationBarItem(
-                                    selected = destination == tab,
+                                    selected = selected,
                                     onClick = { navigate(destination) },
                                     icon = {
-                                        if (destination == "Quota") QuotaSymbol() else QuotaIcon(destination)
+                                        if (destination == "Quota") QuotaSymbol() else QuotaIcon(destination, filled = selected)
                                     },
                                     label = { Text(destination) },
                                 )
@@ -252,20 +338,52 @@ fun MonitorScreen(
                     }
                 },
             ) { padding ->
+                val navTransition = rememberTransition(transitionState, label = "Monitor navigation")
+                val backGesture = backEventState.transitionState
+                val activeBackProgress = if (
+                    backTargetRoute != null && backGesture is NavigationEventTransitionState.InProgress
+                ) {
+                    backGesture.latestEvent.progress.coerceIn(0f, 1f)
+                } else 0f
+                val surfaceColor = MaterialTheme.colorScheme.background
+                val cornerShape = MaterialTheme.shapes.extraLarge
+                val isSlidingBack = transitionState.targetState != transitionState.currentState && (
+                    (transitionState.currentState == "Burn" && NAV_DESTINATIONS.indexOf(transitionState.targetState) < 0) ||
+                        (NAV_DESTINATIONS.indexOf(transitionState.currentState) < 0 && transitionState.targetState == "Quota")
+                    )
                 Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-                    AnimatedContent(
-                        targetState = selectedProvider?.name ?: tab,
+                    navTransition.AnimatedContent(
                         modifier = Modifier.widthIn(max = 976.dp).fillMaxSize(),
                         transitionSpec = {
                             val from = NAV_DESTINATIONS.indexOf(initialState)
                             val to = NAV_DESTINATIONS.indexOf(targetState)
-                            val direction = if (to < 0 || (from >= 0 && to > from)) 1 else -1
-                            (fadeIn() + slideInHorizontally { direction * it / 8 }) togetherWith
-                                (fadeOut() + slideOutHorizontally { -direction * it / 8 })
+                            val isBack = (initialState == "Burn" && to < 0) || (from < 0 && targetState == "Quota")
+                            if (isBack) {
+                                val edgeDirection = if (backSwipeEdge == NavigationEvent.EDGE_RIGHT) -1 else 1
+                                ((fadeIn(effectsSpec) + scaleIn(spatialSpec, initialScale = 0.94f) +
+                                    slideInHorizontally(intSpatialSpec) { -edgeDirection * it / 12 }) togetherWith
+                                    (fadeOut(effectsSpec) + scaleOut(spatialSpec, targetScale = 0.90f) +
+                                        slideOutHorizontally(intSpatialSpec) { edgeDirection * it / 3 }))
+                                    .apply { targetContentZIndex = -1f }
+                            } else {
+                                val direction = if (to < 0 || (from >= 0 && to > from)) 1 else -1
+                                ((fadeIn(effectsSpec) + slideInHorizontally(intSpatialSpec) { direction * it / 8 }) togetherWith
+                                    (fadeOut(effectsSpec) + slideOutHorizontally(intSpatialSpec) { -direction * it / 8 }))
+                                    .apply { targetContentZIndex = 1f }
+                            }
                         },
-                        label = "Monitor navigation",
                     ) { route ->
                         val provider = Provider.entries.firstOrNull { it.name == route }
+                        val peeling = activeBackProgress > 0f && isSlidingBack && route == currentRoute
+                        val routeModifier = if (peeling) {
+                            Modifier.fillMaxSize()
+                                .shadow(elevation = (activeBackProgress * 12f).dp, shape = cornerShape)
+                                .background(surfaceColor, cornerShape)
+                                .clip(cornerShape)
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
+                        Box(routeModifier) {
                         when {
                             route == "Providers" -> AccountsScreen(
                                 state, viewModel.access, connecting, viewModel,
@@ -313,6 +431,7 @@ fun MonitorScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
@@ -355,10 +474,14 @@ private fun Dashboard(
             Overview(statuses.values, state.demo)
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 SectionTitle("Provider limits")
                 if (providers.size > 1) {
-                    TextButton(onClick = { reorder = true }) { Text("Reorder") }
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = { reorder = true }) { Text("Reorder") }
                 }
             }
         }
@@ -408,12 +531,12 @@ private fun Overview(statuses: Collection<QuotaStatus>, demo: Boolean) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MdSpacing.xs)) {
                 StatusTag(
                     label = if (demo) "Demo data" else "Live providers",
-                    background = colors.surface.copy(alpha = 0.9f),
+                    background = colors.surface,
                     foreground = colors.onSurface,
                 )
                 Text(
                     "$ready ready to use",
-                    style = MaterialTheme.typography.headlineLarge,
+                    style = MaterialTheme.typography.headlineLargeEmphasized,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
@@ -472,16 +595,10 @@ private fun ProviderCard(
     Card(
         onClick = onClick,
         shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(
-            containerColor = if (status == QuotaStatus.EXHAUSTED) {
-                colors.errorContainer.copy(alpha = 0.22f)
-            } else {
-                colors.surfaceContainerLow
-            },
-        ),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLow),
         border = if (isWarning) {
             val outline = if (status == QuotaStatus.LOW) colors.tertiary else colors.error
-            BorderStroke(1.dp, outline.copy(alpha = 0.35f))
+            BorderStroke(1.dp, outline)
         } else null,
     ) {
         Column(
@@ -569,7 +686,7 @@ private fun AllowanceSummary(
             }
             Column(Modifier.weight(1f)) {
                 Text(allowance.displayLabel(), style = MaterialTheme.typography.bodyMedium.scaleQuotaText(settings))
-                val baseNumberStyle = if (highlight) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineMedium
+                val baseNumberStyle = if (highlight) MaterialTheme.typography.displayMediumEmphasized else MaterialTheme.typography.headlineMediumEmphasized
                 Text(
                     allowance.valueText(mode),
                     style = baseNumberStyle.scaleQuotaText(settings).copy(fontFeatureSettings = "tnum"),
@@ -614,6 +731,7 @@ private fun AllowanceSummary(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProviderDetail(
     provider: Provider,
@@ -663,7 +781,7 @@ private fun ProviderDetail(
                     }
                     if (provider == Provider.COPILOT && !state.demo && reading?.primary?.fractionLeft == null) {
                         Text("GitHub didn’t provide a remaining quota. Check Billing and licensing → AI usage on GitHub.")
-                        TextButton(onClick = { openUrl(model.access.getValue(provider).url) }) { Text("Open GitHub billing") }
+                        TextButton(shapes = ButtonDefaults.shapes(), onClick = { openUrl(model.access.getValue(provider).url) }) { Text("Open GitHub billing") }
                     }
                     reading?.let {
                         if (!state.demo && account?.updatesDelayed == true) {
@@ -676,7 +794,7 @@ private fun ProviderDetail(
                         }
                     }
                     if (provider in state.monitoredProviders) {
-                        FilledTonalButton(onClick = onBurn) {
+                        FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onBurn) {
                             QuotaIcon("Burn")
                             Spacer(Modifier.width(MdSpacing.xs))
                             Text("View burn history")
@@ -687,11 +805,19 @@ private fun ProviderDetail(
         }
         if (reading != null) {
             val others = reading.allowances - listOfNotNull(reading.primary)
-            if (others.isNotEmpty()) item { SectionTitle("Other windows and usage") }
-            items(others.size) { index ->
-                val allowance = others[index]
-                ListItem(colors = ListItemDefaults.colors(containerColor = colors.surfaceContainerLow)) {
-                    AllowanceSummary(allowance, now, state.settings, showBreakdown = provider == Provider.COPILOT, stale = stale)
+            if (others.isNotEmpty()) {
+                item { SectionTitle("Other windows and usage") }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                        others.forEachIndexed { index, allowance ->
+                            ListItem(
+                                shapes = ListItemDefaults.shapes(shape = ListItemDefaults.segmentedShapes(index, others.size).shape),
+                                colors = ListItemDefaults.colors(containerColor = colors.surfaceContainerLow),
+                            ) {
+                                AllowanceSummary(allowance, now, state.settings, showBreakdown = provider == Provider.COPILOT, stale = stale)
+                            }
+                        }
+                    }
                 }
             }
             if (provider == Provider.COPILOT && !state.demo && reading.primary?.fractionLeft != null) {
@@ -702,7 +828,7 @@ private fun ProviderDetail(
                 if (missing.isNotEmpty()) item {
                     SettingsCard {
                         Text("This refresh didn’t include ${missing.joinToString(" or ")}.")
-                        TextButton(onClick = { openUrl(model.access.getValue(provider).url) }) { Text("Open GitHub billing") }
+                        TextButton(shapes = ButtonDefaults.shapes(), onClick = { openUrl(model.access.getValue(provider).url) }) { Text("Open GitHub billing") }
                     }
                 }
             }
@@ -738,9 +864,10 @@ internal fun QuotaRefreshButton(refreshing: Boolean, onRefresh: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SectionTitle(title: String) {
-    Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+    Text(title, style = MaterialTheme.typography.headlineSmallEmphasized, modifier = Modifier.semantics { heading() })
 }
 
 @Composable
@@ -750,7 +877,7 @@ internal fun StatusTag(
     foreground: Color,
     dotColor: Color? = null,
 ) {
-    Surface(shape = RoundedCornerShape(50), color = background, contentColor = foreground) {
+    Surface(shape = CircleShape, color = background, contentColor = foreground) {
         Row(
             Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -780,55 +907,106 @@ private fun QuotaSymbol() {
 
 
 @Composable
-internal fun QuotaIcon(icon: String, modifier: Modifier = Modifier, describe: Boolean = false) {
+internal fun QuotaIcon(
+    icon: String,
+    modifier: Modifier = Modifier,
+    describe: Boolean = false,
+    filled: Boolean = false,
+) {
     val color = LocalContentColor.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val accessibility = if (describe) Modifier.semantics { contentDescription = icon } else Modifier
-    Canvas(modifier.size(24.dp).then(accessibility)) {
+    val offscreen = if (filled && icon == "Settings") {
+        Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    } else Modifier
+    Canvas(modifier.size(24.dp).then(offscreen).then(accessibility)) {
         val s = size.width / 24f
         val stroke = 1.9f * s
-        fun line(vararg points: Pair<Int, Int>) {
-            val path = Path().apply {
-                moveTo(points.first().first * s, points.first().second * s)
-                points.drop(1).forEach { (x, y) -> lineTo(x * s, y * s) }
-            }
-            drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round))
-        }
-        when (icon) {
-            "Back" -> { line(12 to 5, 5 to 12, 12 to 19); line(5 to 12, 20 to 12) }
-            "Next" -> line(9 to 6, 15 to 12, 9 to 18)
-            "Expand" -> line(6 to 9, 12 to 15, 18 to 9)
-            "Refresh" -> {
-                drawArc(color, 5f, 312f, false, Offset(5 * s, 5 * s), Size(14 * s, 14 * s), style = Stroke(stroke, cap = StrokeCap.Round))
-                line(19 to 5, 19 to 10, 14 to 10)
-            }
-            "Burn" -> {
-                for (row in 0..2) for (column in 0..2) {
-                    drawRoundRect(
-                        color.copy(alpha = if (row + column == 1) .4f else 1f),
-                        Offset((3 + column * 6.5f) * s, (3 + row * 6.5f) * s),
-                        Size(5 * s, 5 * s), androidx.compose.ui.geometry.CornerRadius(s),
-                    )
+        val lineStyle = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val mirror = rtl && (icon == "Back" || icon == "Next")
+        withTransform({
+            if (mirror) scale(scaleX = -1f, scaleY = 1f)
+        }) {
+            fun line(vararg points: Pair<Int, Int>) {
+                val path = Path().apply {
+                    moveTo(points.first().first * s, points.first().second * s)
+                    points.drop(1).forEach { (x, y) -> lineTo(x * s, y * s) }
                 }
+                drawPath(path, color, style = lineStyle)
             }
-            "Providers" -> {
-                drawCircle(color, 3.2f * s, Offset(12 * s, 8 * s), style = Stroke(stroke))
-                drawArc(color, 180f, 180f, false, Offset(5 * s, 13 * s), Size(14 * s, 10 * s), style = Stroke(stroke))
-            }
-            "Widget" -> {
-                line(4 to 4, 20 to 4, 20 to 20, 4 to 20, 4 to 4)
-                line(4 to 10, 20 to 10)
-                line(11 to 10, 11 to 20)
-            }
-            "Settings" -> {
-                drawCircle(color, 3.1f * s, Offset(12 * s, 12 * s), style = Stroke(stroke))
-                drawCircle(color, 7.2f * s, Offset(12 * s, 12 * s), style = Stroke(stroke))
-                for (angle in 0 until 360 step 45) {
-                    val rad = Math.toRadians(angle.toDouble())
-                    val x1 = (12 + 7.2 * kotlin.math.cos(rad)).toFloat() * s
-                    val y1 = (12 + 7.2 * kotlin.math.sin(rad)).toFloat() * s
-                    val x2 = (12 + 9.4 * kotlin.math.cos(rad)).toFloat() * s
-                    val y2 = (12 + 9.4 * kotlin.math.sin(rad)).toFloat() * s
-                    drawLine(color, Offset(x1, y1), Offset(x2, y2), strokeWidth = stroke, cap = StrokeCap.Round)
+            when (icon) {
+                "Menu" -> {
+                    line(4 to 7, 20 to 7)
+                    line(4 to 12, 20 to 12)
+                    line(4 to 17, 20 to 17)
+                }
+                "Back" -> { line(12 to 5, 5 to 12, 12 to 19); line(5 to 12, 20 to 12) }
+                "Next" -> line(9 to 6, 15 to 12, 9 to 18)
+                "Expand" -> line(6 to 9, 12 to 15, 18 to 9)
+                "Refresh" -> {
+                    drawArc(color, 5f, 312f, false, Offset(5 * s, 5 * s), Size(14 * s, 14 * s), style = lineStyle)
+                    line(19 to 5, 19 to 10, 14 to 10)
+                }
+                "Burn" -> {
+                    for (row in 0..2) for (column in 0..2) {
+                        val alpha = when {
+                            filled && row + column == 1 -> .55f
+                            filled -> 1f
+                            row + column == 1 -> .4f
+                            else -> 1f
+                        }
+                        drawRoundRect(
+                            color.copy(alpha = alpha),
+                            Offset((3 + column * 6.5f) * s, (3 + row * 6.5f) * s),
+                            Size(5 * s, 5 * s), androidx.compose.ui.geometry.CornerRadius(s),
+                            style = if (filled || (row + column) % 2 == 0) androidx.compose.ui.graphics.drawscope.Fill else Stroke(1.2f * s),
+                        )
+                    }
+                }
+                "Providers" -> {
+                    if (filled) {
+                        drawCircle(color, 3.6f * s, Offset(12 * s, 8 * s))
+                        drawArc(color, 180f, 180f, true, Offset(5 * s, 13 * s), Size(14 * s, 10 * s))
+                    } else {
+                        drawCircle(color, 3.2f * s, Offset(12 * s, 8 * s), style = lineStyle)
+                        drawArc(color, 180f, 180f, false, Offset(5 * s, 13 * s), Size(14 * s, 10 * s), style = lineStyle)
+                    }
+                }
+                "Widget" -> {
+                    if (filled) {
+                        drawRoundRect(color, Offset(4 * s, 4 * s), Size(16 * s, 5.2f * s), androidx.compose.ui.geometry.CornerRadius(1.5f * s))
+                        drawRoundRect(color, Offset(4 * s, 10.8f * s), Size(6.4f * s, 9.2f * s), androidx.compose.ui.geometry.CornerRadius(1.5f * s))
+                        drawRoundRect(color, Offset(12.2f * s, 10.8f * s), Size(7.8f * s, 9.2f * s), androidx.compose.ui.geometry.CornerRadius(1.5f * s))
+                    } else {
+                        line(4 to 4, 20 to 4, 20 to 20, 4 to 20, 4 to 4)
+                        line(4 to 10, 20 to 10)
+                        line(11 to 10, 11 to 20)
+                    }
+                }
+                "Settings" -> {
+                    if (filled) {
+                        drawCircle(color, 7.6f * s, Offset(12 * s, 12 * s))
+                        for (angle in 0 until 360 step 45) {
+                            val rad = Math.toRadians(angle.toDouble())
+                            val x1 = (12 + 6.5 * kotlin.math.cos(rad)).toFloat() * s
+                            val y1 = (12 + 6.5 * kotlin.math.sin(rad)).toFloat() * s
+                            val x2 = (12 + 9.4 * kotlin.math.cos(rad)).toFloat() * s
+                            val y2 = (12 + 9.4 * kotlin.math.sin(rad)).toFloat() * s
+                            drawLine(color, Offset(x1, y1), Offset(x2, y2), strokeWidth = 2.6f * s, cap = StrokeCap.Round)
+                        }
+                        drawCircle(color, 3.1f * s, Offset(12 * s, 12 * s), blendMode = BlendMode.Clear)
+                    } else {
+                        drawCircle(color, 3.1f * s, Offset(12 * s, 12 * s), style = lineStyle)
+                        drawCircle(color, 7.2f * s, Offset(12 * s, 12 * s), style = lineStyle)
+                        for (angle in 0 until 360 step 45) {
+                            val rad = Math.toRadians(angle.toDouble())
+                            val x1 = (12 + 7.2 * kotlin.math.cos(rad)).toFloat() * s
+                            val y1 = (12 + 7.2 * kotlin.math.sin(rad)).toFloat() * s
+                            val x2 = (12 + 9.4 * kotlin.math.cos(rad)).toFloat() * s
+                            val y2 = (12 + 9.4 * kotlin.math.sin(rad)).toFloat() * s
+                            drawLine(color, Offset(x1, y1), Offset(x2, y2), strokeWidth = stroke, cap = StrokeCap.Round)
+                        }
+                    }
                 }
             }
         }
