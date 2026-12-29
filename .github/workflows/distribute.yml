@@ -99,5 +99,5 @@ jobs:
           "$RUNNER_TEMP/firebase" appdistribution:distribute app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "$FIREBASE_TESTER_GROUPS" \
-            --release-notes "Quotaman 0.2.31 (46) adds gesture-scrubbed predictive back transitions across Quota, Provider details, and Burn history (including Android 13–15 opt-in) and updates screens for Material 3 Expressive: emphasized typography, expandable navigation rail, active filled icons, segmented lists, button shape morphing, animated collapsible sections, and explicit error colors. ($GITHUB_SHA)" \
+            --release-notes "Quotaman 0.2.32 (47) animates opening a provider’s quota details and moves Demo mode into its own Settings card. ($GITHUB_SHA)" \
             --non-interactive

@@ -12,8 +12,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -193,27 +196,31 @@ fun MonitorScreen(
     val backEventState = rememberNavigationEventState(NavigationEventInfo.None)
     val transitionState = remember { SeekableTransitionState(currentRoute) }
     var backSwipeEdge by remember { mutableIntStateOf(NavigationEvent.EDGE_LEFT) }
-    val currentRouteState = rememberUpdatedState(currentRoute)
     val backTargetState = rememberUpdatedState(backTargetRoute)
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val intSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val gestureInProgress = backEventState.transitionState is NavigationEventTransitionState.InProgress
+    val chromeRoute = if (gestureInProgress) currentRoute else transitionState.targetState
+    val chromeProvider = Provider.entries.firstOrNull { it.name == chromeRoute }
+    val chromeTab = if (chromeProvider != null) tab else chromeRoute
     LaunchedEffect(transitionState) {
-        snapshotFlow {
-            Triple(backEventState.transitionState, currentRouteState.value, backTargetState.value)
-        }.collectLatest { (gesture, route, backTarget) ->
-            when {
-                gesture is NavigationEventTransitionState.InProgress && backTarget != null -> {
-                    backSwipeEdge = gesture.latestEvent.swipeEdge
-                    transitionState.seekTo(
-                        fraction = gesture.latestEvent.progress.coerceIn(0f, 1f),
-                        targetState = backTarget,
-                    )
-                }
-                transitionState.targetState != route || transitionState.currentState != route -> {
-                    transitionState.animateTo(route, animationSpec = spatialSpec)
-                }
+        snapshotFlow { backEventState.transitionState }.collectLatest { gesture ->
+            val backTarget = backTargetState.value
+            if (gesture is NavigationEventTransitionState.InProgress && backTarget != null) {
+                backSwipeEdge = gesture.latestEvent.swipeEdge
+                transitionState.seekTo(
+                    fraction = gesture.latestEvent.progress.coerceIn(0f, 1f),
+                    targetState = backTarget,
+                )
             }
+        }
+    }
+    LaunchedEffect(currentRoute, gestureInProgress) {
+        if (!gestureInProgress &&
+            (transitionState.targetState != currentRoute || transitionState.currentState != currentRoute)
+        ) {
+            transitionState.animateTo(currentRoute, animationSpec = spatialSpec)
         }
     }
     NavigationBackHandler(
@@ -241,12 +248,16 @@ fun MonitorScreen(
             tab = destination
         }
     }
-    val scrollBehavior = key(tab, selectedProvider) { TopAppBarDefaults.exitUntilCollapsedScrollBehavior() }
+    val scrollBehavior = key(chromeTab, chromeProvider) { TopAppBarDefaults.exitUntilCollapsedScrollBehavior() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
         Row(Modifier.fillMaxSize()) {
-            if (useRail && selectedProvider == null) {
+            AnimatedVisibility(
+                visible = useRail && chromeProvider == null,
+                enter = fadeIn(effectsSpec) + slideInHorizontally(intSpatialSpec) { -it / 4 },
+                exit = fadeOut(effectsSpec) + slideOutHorizontally(intSpatialSpec) { -it / 4 },
+            ) {
                 val railExpanded = railState.targetValue == WideNavigationRailValue.Expanded
                 WideNavigationRail(
                     state = railState,
@@ -291,7 +302,7 @@ fun MonitorScreen(
                     MediumFlexibleTopAppBar(
                         scrollBehavior = scrollBehavior,
                         title = {
-                            val title = selectedProvider?.label ?: when (tab) {
+                            val title = chromeProvider?.label ?: when (chromeTab) {
                                 "Burn" -> "Burn history"
                                 "Providers" -> "Providers"
                                 "Widget" -> "Widget"
@@ -305,7 +316,7 @@ fun MonitorScreen(
                             )
                         },
                         navigationIcon = {
-                            if (selectedProvider != null) {
+                            if (chromeProvider != null) {
                                 IconButton(onClick = { detail = null }, shapes = IconButtonDefaults.shapes()) {
                                     QuotaIcon("Back", describe = true)
                                 }
@@ -314,14 +325,18 @@ fun MonitorScreen(
                             }
                         },
                         actions = {
-                            if (tab == "Quota" || tab == "Burn" || selectedProvider != null) {
+                            if (chromeTab == "Quota" || chromeTab == "Burn" || chromeProvider != null) {
                                 QuotaRefreshButton(refreshing) { viewModel.refresh(force = true) }
                             }
                         },
                     )
                 },
                 bottomBar = {
-                    if (!useRail && selectedProvider == null) {
+                    AnimatedVisibility(
+                        visible = !useRail && chromeProvider == null,
+                        enter = fadeIn(effectsSpec) + slideInVertically(intSpatialSpec) { it },
+                        exit = fadeOut(effectsSpec) + slideOutVertically(intSpatialSpec) { it },
+                    ) {
                         ShortNavigationBar {
                             NAV_DESTINATIONS.forEach { destination ->
                                 val selected = destination == tab
@@ -365,6 +380,10 @@ fun MonitorScreen(
                                     (fadeOut(effectsSpec) + scaleOut(spatialSpec, targetScale = 0.90f) +
                                         slideOutHorizontally(intSpatialSpec) { edgeDirection * it / 3 }))
                                     .apply { targetContentZIndex = -1f }
+                            } else if (from >= 0 && to < 0) {
+                                ((fadeIn(effectsSpec) + slideInHorizontally(intSpatialSpec) { it / 3 }) togetherWith
+                                    (fadeOut(effectsSpec) + slideOutHorizontally(intSpatialSpec) { -it / 6 }))
+                                    .apply { targetContentZIndex = 1f }
                             } else {
                                 val direction = if (to < 0 || (from >= 0 && to > from)) 1 else -1
                                 ((fadeIn(effectsSpec) + slideInHorizontally(intSpatialSpec) { direction * it / 8 }) togetherWith

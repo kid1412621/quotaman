@@ -827,7 +827,11 @@ internal fun PreferencesScreen(state: MonitorState, model: MonitorViewModel, app
                     description = "Notify at the estimated reset time only when remaining quota is at or below the low-quota threshold.",
                     checked = settings.resetReminderOnlyWhenLow,
                 ) { enabled -> model.updateSettings { it.copy(resetReminderOnlyWhenLow = enabled) } }
-                Spacer(Modifier.height(MdSpacing.xxs))
+            }
+        }
+        item {
+            SettingsCard {
+                Text("Demo", style = MaterialTheme.typography.titleLarge)
                 Toggle(
                     label = "Demo mode",
                     description = "Preview sample readings in the app and widget.",
