@@ -103,22 +103,40 @@ class BurnTest {
         assertTrue(wide.sidePanel)
         assertFalse(tall.sidePanel)
         val minimum = burnLayout(150f, 128f)
-        assertTrue(minimum.compact)
-        assertEquals(5, minimum.columns)
-        assertEquals(2, minimum.rows)
-        assertEquals(day.minusDays(9), minimum.startDate(day))
+        assertEquals(6, minimum.columns)
+        assertTrue(minimum.stackedSummary)
+        assertFalse(burnLayout(360f, 280f).stackedSummary)
+        assertTrue(wide.stackedSummary)
+        assertEquals(1, minimum.rows)
+        assertEquals(20f, minimum.cellSize)
+        assertTrue(burnLayout(360f, 310f).cellSize > minimum.cellSize)
+        assertEquals(day.minusDays(5), minimum.startDate(day))
         assertEquals(13, burnLayout(700f, 170f).columns)
         assertEquals(7, tall.rows)
         assertEquals(1, tall.startDate(day).dayOfWeek.value)
         for (layout in listOf(tall, wide, minimum, burnLayout(200f, 210f))) {
-            assertEquals(24, layout.chartWidth / layout.columns)
-            assertEquals(24, layout.chartHeight / layout.rows)
             val last = (day.toEpochDay() - layout.startDate(day).toEpochDay()).toInt()
             assertEquals(layout.columns - 1, layout.column(last))
             assertEquals(if (layout.rows == 7) day.dayOfWeek.value - 1 else layout.rows - 1, layout.row(last))
             val cells = (0..last).map { layout.column(it) to layout.row(it) }
             assertEquals(cells.size, cells.distinct().size)
             assertTrue(cells.all { (x, y) -> x in 0 until layout.columns && y in 0 until layout.rows })
+        }
+    }
+
+    @Test fun widgetReservesRoomForControlsSummaryAndCalendar() {
+        for (width in 150..450) {
+            for (height in 128..300) {
+                val layout = burnLayout(width.toFloat(), height.toFloat())
+                val contentHeight = height - 2 * layout.padding
+                assertTrue(layout.chartWidth + layout.panelWidth <= width - 2 * layout.padding + .001f)
+                if (layout.sidePanel) {
+                    assertTrue(layout.chartHeight <= contentHeight + .001f)
+                    assertTrue(BURN_CONTROL_DP * 2 + layout.summaryHeight <= contentHeight)
+                } else {
+                    assertTrue(layout.chartHeight + BURN_CONTROL_DP + layout.summaryHeight <= contentHeight + .001f)
+                }
+            }
         }
     }
 
