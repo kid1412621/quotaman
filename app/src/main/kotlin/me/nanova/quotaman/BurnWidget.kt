@@ -2,23 +2,27 @@ package me.nanova.quotaman
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.icu.text.CompactDecimalFormat
 import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.createBitmap
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.*
 import androidx.glance.action.ActionParameters
+import androidx.glance.action.Action
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -28,14 +32,15 @@ import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
+import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.layout.*
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import me.nanova.quotaman.domain.*
-import me.nanova.quotaman.ui.accentRes
 import java.text.NumberFormat
 import java.time.LocalDate
 
@@ -79,7 +84,14 @@ private fun BurnContent(state: MonitorState, prefs: Preferences) {
     }
     val size = LocalSize.current
     val layout = burnLayout(size.width.value, size.height.value)
-    val root = GlanceModifier.fillMaxSize().background(colors.surface).appWidgetBackground().padding(layout.padding.dp)
+    val root = GlanceModifier.fillMaxSize()
+        .background(colors.surface)
+        .appWidgetBackground()
+        .let {
+            if (Build.VERSION.SDK_INT >= 31) it.cornerRadius(android.R.dimen.system_app_widget_background_radius)
+            else it
+        }
+        .padding(layout.padding.dp)
     if (providers.isEmpty()) {
         Box(root.clickable(actionStartActivity(Intent(context, MainActivity::class.java))), contentAlignment = Alignment.Center) {
             Text("Enable a connected provider in Widget settings", style = TextStyle(color = colors.onSurface))
@@ -105,17 +117,24 @@ private fun BurnContent(state: MonitorState, prefs: Preferences) {
         return
     }
     val window = windows.selectedBurnSeries(prefs[windowKey])
-    val amount = window.values.last()?.let {
-        val value = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(it)
-        when (window.unit) {
-            "%" -> "$value pp"
-            else -> "$value ${window.unit}"
-        }
-    } ?: when {
-        window.unit == "tokens" -> "No token report"
-        window.unit == "%" -> "No comparison"
+    val todayAmount = window.values.last()
+    val unit = if (window.unit == "%") "pp" else window.unit
+    val unavailable = when (window.unit) {
+        "tokens" -> "No token report"
+        "%" -> "No comparison"
         else -> "No reading"
     }
+    val locale = context.resources.configuration.locales[0]
+    val exactValue = todayAmount?.let {
+        NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 }.format(it)
+    }
+    val exactAmount = exactValue?.let { "$it $unit" } ?: unavailable
+    val value = if (todayAmount != null && todayAmount >= 1_000) {
+        CompactDecimalFormat.getInstance(
+            locale,
+            CompactDecimalFormat.CompactStyle.SHORT,
+        ).apply { maximumSignificantDigits = 3 }.format(todayAmount)
+    } else exactValue
     val label = if (state.demo) "Demo" else "Today"
     val detail = actionStartActivity(Intent(context, MainActivity::class.java).apply {
         data = Uri.Builder().scheme("quotaman").authority("burn").appendPath(selected).appendPath(window.key).build()
@@ -127,65 +146,139 @@ private fun BurnContent(state: MonitorState, prefs: Preferences) {
     val other = windows[(windows.indexOf(window) + 1) % windows.size]
     val switchWindow = actionRunCallback<ChangeBurnSelection>(
         actionParametersOf(nextProvider to selected, nextWindow to other.key))
-    val title = (provider?.label ?: "Overall") + if (choices.size > 1) " ›" else ""
-    val titleAction = if (choices.size > 1) switchProvider else detail
-    val metric = window.label + if (windows.size > 1) " ›" else ""
-    val accent = provider?.let { Color(context.getColor(it.accentRes)) } ?: colors.primary.getColor(context)
-    val chart = drawBurn(window.values, layout, accent, dark = colors.surface.getColor(context).luminance() < .5f)
-    val titleStyle = TextStyle(color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-    val bodyStyle = TextStyle(color = colors.onSurface, fontSize = 12.sp)
-    val windowAction = if (windows.size > 1) switchWindow else detail
+    val title = provider?.label ?: "Overall"
+    // The launcher can retheme the RemoteViews before Glance redraws its bitmap.
+    // Use a wallpaper-derived midtone with transparent cells so either surface works.
+    val (lightPrimary, darkPrimary) = listOf(Configuration.UI_MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES)
+        .map { night ->
+            val config = Configuration(context.resources.configuration)
+            config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+            colors.primary.getColor(context.createConfigurationContext(config))
+        }
+    val chart = drawBurn(window.values, layout, lerp(lightPrimary, darkPrimary, .5f))
+    val providerControl: @Composable (GlanceModifier) -> Unit = { modifier ->
+        BurnControl(
+            title, modifier, choices.size > 1, switchProvider, detail,
+            colors.primaryContainer, colors.onPrimaryContainer,
+        )
+    }
+    val metricControl: @Composable (GlanceModifier) -> Unit = { modifier ->
+        BurnControl(
+            window.label, modifier, windows.size > 1, switchWindow, detail,
+            colors.secondaryContainer, colors.onSecondaryContainer,
+        )
+    }
+    val summaryValue: @Composable (GlanceModifier) -> Unit = { modifier ->
+        Text(
+            when {
+                value == null -> unavailable
+                layout.stackedSummary -> value
+                else -> "$value $unit"
+            },
+            modifier = modifier,
+            style = TextStyle(
+                color = colors.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = when {
+                    todayAmount == null -> 13.sp
+                    layout.stackedSummary -> 18.sp
+                    else -> 24.sp
+                },
+            ),
+            maxLines = 1,
+        )
+    }
+    val summaryLabel: @Composable () -> Unit = {
+        val caption = if (layout.stackedSummary && value != null) "$unit · $label" else label
+        Text(caption, style = TextStyle(color = colors.onSurfaceVariant, fontSize = 11.sp), maxLines = 1)
+    }
+    val summary: @Composable () -> Unit = {
+        val modifier = GlanceModifier.fillMaxWidth().height(layout.summaryHeight.dp).clickable(detail)
+        if (layout.stackedSummary) {
+            Column(modifier, verticalAlignment = Alignment.CenterVertically) {
+                summaryValue(GlanceModifier)
+                summaryLabel()
+            }
+        } else {
+            Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+                summaryValue(GlanceModifier.defaultWeight().padding(end = 4.dp))
+                summaryLabel()
+            }
+        }
+    }
     val calendar: @Composable (GlanceModifier) -> Unit = { modifier ->
         Box(modifier.clickable(detail), contentAlignment = Alignment.Center) {
-            Image(ImageProvider(chart), "$title, $metric, ${window.values.size} days, $label · $amount",
+            Image(ImageProvider(chart), "$title, ${window.label}, ${window.values.size} days, $label: $exactAmount",
                 modifier = GlanceModifier.width(layout.chartWidth.dp).height(layout.chartHeight.dp),
                 contentScale = ContentScale.Fit)
         }
     }
     if (layout.sidePanel) {
         Row(root, verticalAlignment = Alignment.CenterVertically) {
-            Column(GlanceModifier.width(layout.panelWidth.dp).padding(end = 6.dp)) {
-                BurnControl(title, titleStyle, GlanceModifier.fillMaxWidth().clickable(titleAction))
-                Text("$label · $amount", style = bodyStyle, maxLines = 2)
-                BurnControl(metric, bodyStyle, GlanceModifier.fillMaxWidth().clickable(windowAction))
+            Column(GlanceModifier.width(layout.panelWidth.dp).padding(end = 8.dp)) {
+                providerControl(GlanceModifier.fillMaxWidth())
+                summary()
+                metricControl(GlanceModifier.fillMaxWidth())
             }
             calendar(GlanceModifier.defaultWeight().fillMaxHeight())
         }
     } else {
         Column(root) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                BurnControl(title, titleStyle, GlanceModifier.defaultWeight().clickable(titleAction))
-                if (layout.compact) {
-                    BurnControl(metric, bodyStyle, GlanceModifier.defaultWeight().clickable(windowAction))
-                } else {
-                    Text("$label · $amount", style = bodyStyle, modifier = GlanceModifier.defaultWeight(), maxLines = 2)
-                }
+                providerControl(GlanceModifier.defaultWeight())
+                Spacer(GlanceModifier.width(4.dp))
+                metricControl(GlanceModifier.defaultWeight())
             }
+            summary()
             calendar(GlanceModifier.fillMaxWidth().defaultWeight())
-            if (layout.compact) {
-                Text("$label · $amount", modifier = GlanceModifier.height(BURN_SUMMARY_DP.dp), style = bodyStyle, maxLines = 1)
-            } else {
-                BurnControl(metric, bodyStyle, GlanceModifier.fillMaxWidth().clickable(windowAction))
-            }
         }
     }
 }
 
 @Composable
-private fun BurnControl(text: String, style: TextStyle, modifier: GlanceModifier) {
-    Box(modifier.height(BURN_CONTROL_DP.dp), contentAlignment = Alignment.CenterStart) {
-        Text(text, style = style, maxLines = 2)
+private fun BurnControl(
+    text: String,
+    modifier: GlanceModifier,
+    selectable: Boolean,
+    cycle: Action,
+    detail: Action,
+    container: ColorProvider,
+    content: ColorProvider,
+) {
+    Box(
+        modifier.height(BURN_CONTROL_DP.dp).clickable(if (selectable) cycle else detail),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val style = TextStyle(
+            color = if (selectable) content else GlanceTheme.colors.onSurfaceVariant,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+        )
+        if (selectable) {
+            Row(
+                GlanceModifier.fillMaxWidth().height(38.dp).background(container).cornerRadius(18.dp)
+                    .padding(horizontal = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text, modifier = GlanceModifier.defaultWeight(), style = style, maxLines = 2)
+                Text("›", style = style, maxLines = 1)
+            }
+        } else {
+            Text(text, style = style, maxLines = 2)
+        }
     }
 }
 
-private fun drawBurn(values: List<Double?>, layout: BurnLayout, accent: Color, dark: Boolean): Bitmap {
+private fun drawBurn(
+    values: List<Double?>,
+    layout: BurnLayout,
+    accent: Color,
+): Bitmap {
     // Missing, measured zero, then four levels of activity.
-    val empty = if (dark) Color(0xFF242B33) else Color(0xFFEEF0F4)
-    val zero = if (dark) Color(0xFF343D47) else Color(0xFFDBE0E6)
-    val palette = intArrayOf(empty.toArgb(), zero.toArgb(), lerp(empty, accent, .35f).toArgb(),
-        lerp(empty, accent, .55f).toArgb(), lerp(empty, accent, .78f).toArgb(), accent.toArgb())
+    val alphas = floatArrayOf(.12f, .26f, .42f, .60f, .80f, 1f)
+    val palette = IntArray(alphas.size) { accent.copy(alpha = alphas[it]).toArgb() }
     val peak = values.filterNotNull().maxOrNull()?.takeIf { it > 0 } ?: 1.0
-    val bitmap = Bitmap.createBitmap(layout.columns * 40, layout.rows * 40, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(layout.columns * 40, layout.rows * 40)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     values.forEachIndexed { index, amount ->
@@ -200,7 +293,13 @@ private fun drawBurn(values: List<Double?>, layout: BurnLayout, accent: Color, d
             else -> 5
         }
         paint.color = palette[level]
-        canvas.drawRoundRect(left + 4, top + 4, left + 36, top + 36, 3.5f, 3.5f, paint)
+        canvas.drawRoundRect(left + 6, top + 6, left + 34, top + 34, 8f, 8f, paint)
+        if (index == values.lastIndex) {
+            paint.color = accent.toArgb()
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f
+            canvas.drawRoundRect(left + 2, top + 2, left + 38, top + 38, 10f, 10f, paint)
+        }
     }
     return bitmap
 }
